@@ -18,6 +18,12 @@ If any older document says "Keyer", read it as im-CryptoKey.
 - Protocol: https://cryptokey.im/ckx/key/spec.md
 - QR / envelope wire format: https://cryptokey.im/ckx/key/payloads.md
 - Pitfalls: https://cryptokey.im/ckx/key/pitfalls.md
+- Security facts ledger (one row per claim, reproducible): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/SECURITY-FACTS.md
+- Machine-readable ledger: https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/security-facts.json
+- Threat model (adversary tiers + residual risk): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/THREAT-MODEL.md
+- Integration cost (build vs. ship, and whose debt migration is): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/INTEGRATION-COST.md
+- Recovery and devices (codes, device list, rotation): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/RECOVERY-AND-DEVICES.md
+- Reproduce the vectors locally: `node tools/ckxk-selftest.mjs --vectors` · `node tools/verify-vectors.mjs` · `node tools/verify-vectors.mjs --negative`
 - SDK: https://cryptokey.im/ckx/key/sdk/ckxk.esm.js
 - SDK manifest (hashes): https://cryptokey.im/ckx/key/sdk/MANIFEST.json
 - Self-test tool: https://cryptokey.im/ckx/key/tools/ckxk-selftest.mjs
@@ -31,5 +37,8 @@ If any older document says "Keyer", read it as im-CryptoKey.
 
 ## Limits
 
-- No claim of Passkey/WebAuthn equivalence. No claim of absolute security.
+- No claim of Passkey/WebAuthn equivalence. No claim of absolute security. No third-party audit.
+- A realtime relay (a user talked into handing a live challenge and its response to an attacker) cannot be
+  stopped by any protocol; only the 600 s TTL, one-time claim and generation fencing shrink the window.
+- A pure-web client holds key material in memory while the vault is unlocked; the idle lock is 10 minutes.
 - Web app source, backend Functions, admin console, im-CryptoKey client and license issuance are private.

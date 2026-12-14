@@ -3,7 +3,14 @@
 > 版本：**协议 v0.5**（线上字段口径）｜硬字节版本 `PROTO_VER = 0x04`｜面向：第三方服务端研发｜目标：**半天可上线**
 > 本文只讲「你需要在服务端做什么」。客户端（用户手机/PWA/单文件 im-CryptoKey）由我们提供，你不用写。
 >
-> 本文在站点上的地址：`https://cryptokey.im/ckx/key/rp.md`（同目录还有 `spec.md`、`payloads.md`、`pitfalls.md`）。
+> 本文在站点上的地址：`https://cryptokey.im/ckx/key/rp.md`（同目录还有 `spec.md`、`payloads.md`、`pitfalls.md`、`security.md`）。
+
+> **只想先判断「安不安全、能不能自己验」？** 跳过本文，先看：
+> - `security.md` —— 逐条主张的机制 + 代码位置 + 你自己怎么验 + 我们不声称什么
+> - `security-facts.json` / `https://cryptokey.im/.well-known/ckxk-security.json` —— 同一份内容的机读账本
+> - `vectors/ckxk-v1-negative.json` + `the implementation` —— 零依赖、3 分钟跑完的负向向量（改 origin / 改端口 / 改代次 / 跨用途 / 篡改签名，全部必须验签失败）
+>
+> **只想知道要写多少代码？** 见 `security.md` 第 4 节「攻击面有多大（可数）」：必需 4 个 handler + 1 张表；迁移、删 passkey 代码、重写你自己的测试属于你的存量债，换任何方案都要付。
 
 ---
 

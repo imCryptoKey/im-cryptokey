@@ -15,6 +15,37 @@ the SDK, the wire-format docs, frozen test vectors, a self-test tool and a minim
 > ⚠️ This is **not** CKX. `ckxk` = im-CryptoKey (login). `ckx` = exchange format (payloads).
 > If you are looking for "how do I read a CryptoKey-encrypted file", you are in the wrong repository.
 
+## Verify us in 3 minutes
+
+No account, no network, no trust. Clone this repository and run, in order:
+
+```bash
+# 1. reproduce the frozen vectors byte-for-byte (offline)
+node tools/ckxk-selftest.mjs --vectors
+
+# 2. re-sign and verify against our own published artifacts, using the published SDK
+node tools/verify-vectors.mjs
+
+# 3. feed it tampered input — every case must be rejected
+node tools/verify-vectors.mjs --negative
+```
+
+Exit code 0 means: the bytes we publish are the bytes our SDK produces, and the edges we claim to reject are
+rejected. Anything you cannot reproduce from this repository, we do not claim.
+
+Then read, in this order — each page is written so you can check it, not so you believe it:
+
+| Page | Answers |
+| --- | --- |
+| [`docs/SECURITY-FACTS.md`](docs/SECURITY-FACTS.md) | One row per security claim: mechanism, where in code, how *you* verify it, and what we do **not** claim. Machine-readable twin: [`docs/security-facts.json`](docs/security-facts.json) |
+| [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) | Adversary tiers (malicious page, MITM, malicious extension, unlocked device, storage read, RP key) — blocked / partial / not blocked, with residual risk spelled out |
+| [`docs/INTEGRATION-COST.md`](docs/INTEGRATION-COST.md) | What you must build vs. what we already ship, per handler, plus which parts of a migration are your own debt regardless of vendor |
+| [`docs/RECOVERY-AND-DEVICES.md`](docs/RECOVERY-AND-DEVICES.md) | 10 one-time recovery codes, 10 devices per account, per-device revoke, generation fencing — with the enroll / login / replace / revoke / recover sequences |
+
+Two things to know before you read them: a **realtime relay** (a user talked into handing a challenge and its
+response to an attacker) is not preventable by any protocol, and a pure-web client holds key material in
+memory while unlocked. Both are stated plainly rather than framed as non-issues.
+
 ## What this is / is not
 
 | It is | It is not |
@@ -33,6 +64,13 @@ docs/QUICKSTART.md  English quick start (start here) — server side
 docs/BUILD-A-CLIENT.md build your own im-CryptoKey client / authenticator — client side
 docs/AUTH-MODES.md  dual sign-in (TOTP + key login): states, transitions, recovery — account side
 docs/PITFALLS.md  symptoms → cause → fix, from real integrations
+docs/SECURITY-FACTS.md  security claims ledger: mechanism / code / reproduce / limits
+docs/security-facts.json machine-readable ledger (schema ckxk-security-facts/1)
+docs/THREAT-MODEL.md  adversary tiers and residual risk
+docs/INTEGRATION-COST.md what you build vs. what we ship, and whose debt migration is
+docs/RECOVERY-AND-DEVICES.md recovery codes, device list, revoke, rotation sequences
+tools/verify-vectors.mjs  re-sign + verify published vectors; --negative for the reject cases
+test-vectors/ckxk-v1-negative.json inputs that must be rejected
 docs/zh/spec.md  protocol v0.4 (v0.5 negotiation bits in §3.4) — Chinese original
 docs/zh/rp.md   full RP integration guide — Chinese original
 docs/zh/payloads.md QR / F1 envelope wire format — Chinese original

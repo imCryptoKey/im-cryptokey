@@ -1,0 +1,287 @@
+{
+  "schema": "ckxk-security-facts/1",
+  "updated": "2026-12-14",
+  "protoVer": 4,
+  "product": "im-CryptoKey (CKX-K) key login",
+  "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
+  "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
+  "claims": [
+    {
+      "id": "origin-in-signed-bytes",
+      "claim": "The requesting origin is inside the signed bytes, so a signature cannot be replayed at another origin.",
+      "mechanism": "M = 'CKXK1' || 0x00 || ver || kind || f(rpId) || f(origin) || f(credId) || f(challenge) || u64BE(generation). The F1 air-gap envelope 'CKXKE1' also carries origin. Any change to origin changes M and the Ed25519 signature stops verifying.",
+      "code": [
+        "src/index.js#buildM",
+        "private:_rp.js#buildEnvelope"
+      ],
+      "verify": {
+        "cmd": "node tools/verify-vectors.mjs --negative",
+        "expect": "7 positive vectors reproduce M byte-for-byte and verify; the negative set (origin+rpId swapped to another site, port 443→8443, credId, challenge, generation+1, signature byte flip, cross-kind) all fail to verify"
+      },
+      "limits": [
+        "Not an HTTP Origin-header check: the header is an admission filter and never the proof of identity."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "challenge-one-time-claim",
+      "claim": "A challenge can be redeemed exactly once, including under concurrent submission.",
+      "mechanism": "Claim by unique insert / SET NX on the KV path, atomic INSERT ... ON CONFLICT DO NOTHING on the D1 path, then immediate delete. verify order: rate limit -> claim -> purpose and credId match -> credential state -> generation -> signature -> session.",
+      "code": [
+        "private:verify.js#claimChallenge",
+        "private:_lib.js#claimChallenge",
+        "private:_lib.js#claimChallengeD1"
+      ],
+      "verify": {
+        "cmd": "manual: POST the same login-resp twice, and once as Promise.all([post, post])",
+        "expect": "exactly one request succeeds; the other returns CKXK_INVALID_CHALLENGE"
+      },
+      "limits": [
+        "KV path is eventually consistent and uses a short settle window (~120 ms); one winner is claimed, not linearizable storage."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "challenge-ttl-paired",
+      "claim": "Challenge lifetime is bounded and the displayed TTL equals the redemption window.",
+      "mechanism": "RP_CHAL_TTL_SEC = 600 and RP_CHAL_MAX_AGE_SEC = 600 for keyer payloads; CHAL_MAX_AGE_SEC = 180 elsewhere. The record stores maxAgeSec and redemption prefers it.",
+      "code": [
+        "private:_lib.js#RP_CHAL_TTL_SEC",
+        "private:_lib.js#RP_CHAL_MAX_AGE_SEC",
+        "private:rp.js#login"
+      ],
+      "verify": {
+        "cmd": "manual: mint a payload, wait past expiresInSec, redeem",
+        "expect": "CKXK_INVALID_CHALLENGE; expiresAt matches the TTL you print"
+      },
+      "limits": [
+        "No clock-skew protection between client and server; compare against server time."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "generation-fencing",
+      "claim": "Signatures are bound to a credential and account generation, so revoke and replace kill in-flight challenges.",
+      "mechanism": "verify checks cred.generation and acct.generation against values frozen into the challenge record; mismatch returns CKXK_STALE_GENERATION (409). Enroll (with or without 'replaces') and revoke bump the account generation.",
+      "code": [
+        "private:verify.js",
+        "private:enroll.js",
+        "private:_lib.js#acctWithMembers"
+      ],
+      "verify": {
+        "cmd": "manual: revoke a key, then submit a login-resp signed by it before requesting a new payload",
+        "expect": "409 CXKX_STALE_GENERATION or 403 CKXK_CRED_REVOKED"
+      },
+      "limits": [
+        "Fencing invalidates old bytes; it does not stop the account owner from minting a fresh legitimate payload."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "failure-lockout",
+      "claim": "Five failed assertions lock the credential for 15 minutes, and a locked credential is not even granted a payload.",
+      "mechanism": "noteFailure()/clearFailure() counters with LOCK_SEC = 15 * 60; isLocked() runs before claim in verify and before minting in the payload endpoint, and a locked credential answers with the same generic body as an unknown account.",
+      "code": [
+        "private:_lib.js#noteFailure",
+        "private:verify.js",
+        "private:rp.js#login"
+      ],
+      "verify": {
+        "cmd": "manual: send 5 bad sig values for one credId, then request a login payload for that nickname",
+        "expect": "generic not_allowed (403) with no distinguishable 'locked' answer"
+      },
+      "limits": [
+        "Lockout is per credential, not per account, and does not replace rate limiting at your edge."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "no-account-oracle",
+      "claim": "The anonymous payload endpoint does not reveal whether an account exists.",
+      "mechanism": "action:'login' needs no session. Unknown nickname, no active credential, credential not a member, and locked credential all return the identical not_allowed body; per-nickname rate limit runs before the store read; assertion failures collapse to a single 401 CXKX_ASSERTION_INVALID.",
+      "code": [
+        "private:rp.js#login",
+        "private:_lib.js#E"
+      ],
+      "verify": {
+        "cmd": "manual: request action:'login' for a nickname that exists and for one that does not, then diff the bytes",
+        "expect": "identical status and identical body"
+      },
+      "limits": [
+        "Response bytes are identical; timing is not equalised."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "recovery-codes-hashed-one-time",
+      "claim": "Recovery codes are hashed at rest, single-use, and revocable.",
+      "mechanism": "RECOVERY_COUNT = 10; only SHA-256 digests stored; consumption is an atomic remove-if-present (mutateKV) so concurrent use has one winner; constant-time compare that scans every entry; 'rotate' issues a fresh set and invalidates the old immediately; 'ack' records user confirmation. Key-only accounts (auth_mode='keyer') only.",
+      "code": [
+        "private:recover.js#begin",
+        "private:recover.js#complete",
+        "private:auth-mode.js#rotateRecovery",
+        "private:_lib.js#RECOVERY_COUNT"
+      ],
+      "verify": {
+        "cmd": "manual: use one recovery code twice; then rotate-recovery and use a pre-rotation code",
+        "expect": "second begin and pre-rotation begin both return 403 not_allowed"
+      },
+      "limits": [
+        "Not a password reset: a user who lost both the key and the codes has no self-service path, by design."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "devices-capped-and-revocable",
+      "claim": "Devices are capped at 10 per account, enumerated, and revoked one at a time.",
+      "mechanism": "Account holds a member list; maxKeys: 10; each entry has credId, generation, addedAt, lastUsedAt. Revoking one member leaves others active and clears the pointer only if it still points at the revoked key. Revoking another device needs a session plus a TOTP code.",
+      "code": [
+        "private:list.js#maxKeys",
+        "private:revoke.js",
+        "private:enroll.js#MAX_CREDS"
+      ],
+      "verify": {
+        "cmd": "manual: enroll up to 10 keys, attempt an 11th, then revoke one and log in with another",
+        "expect": "11th returns 409 CKXK_TOO_MANY_CREDS; remaining keys keep working"
+      },
+      "limits": [
+        "The list is eventually consistent across regions; a revoke is confirmed after a settle and read-back."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "private-key-never-leaves-device",
+      "claim": "The user's private key never reaches the server; only the public key is stored.",
+      "mechanism": "enroll stores pub (32 B base64url) and nothing secret-shaped; login verifies a signature over server-minted bytes against that public key; no code path accepts a private key, seed, or passphrase.",
+      "code": [
+        "private:enroll.js",
+        "private:verify.js#verifyEd25519"
+      ],
+      "verify": {
+        "cmd": "manual: send an enrollment carrying a private key field, then inspect the stored and returned fields",
+        "expect": "extra fields ignored; received/stored material is pub, credId, generation only"
+      },
+      "limits": [
+        "Not anonymity: nickname, credential ids, timestamps, and login metadata are visible to the RP."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "rp-key-not-on-login-path",
+      "claim": "The RP long-term private key signs only the air-gap envelope and is never used to verify a login.",
+      "mechanism": "CKXKE1 envelope proves which RP minted a payload for the file:// single-file client. Login assertions verify against the user's public key. From v1.6.91 the seed lives only in the Pages secret store; storage holds the public key only, and clients pin kid.",
+      "code": [
+        "private:_rp.js#signEnvelope",
+        "private:rp.js"
+      ],
+      "verify": {
+        "cmd": "manual: GET /api/keylogin/rp",
+        "expect": "returns {rpId, origin, pub, kid, alg} only; no seed material in any response"
+      },
+      "limits": [
+        "Holding the RP key does let an attacker mint plausible file:// air-gap payloads; online flows are unaffected because origin is bound into M."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "per-signature-user-verification",
+      "claim": "Every signature can require a fresh platform user-verification assertion (v1.6.91).",
+      "mechanism": "Before signing, request one platform authenticator assertion and validate the UV bit in authenticatorData (offset 32, 0x04) plus rpIdHash and credential id; the request flag alone is not trusted. Fallback when the platform is unavailable is entering the unlock passphrase. 'Click only' is an explicit opt-out, off by default.",
+      "code": [
+        "private:prf.js#verifyWithPlatform",
+        "private:prf.js#assertUvAssertion"
+      ],
+      "verify": {
+        "cmd": "node tools/verify-vectors.mjs && see /ckx/key/security.md#uv",
+        "expect": "every signing action asks for a platform assertion that carries the UV flag (authData[32]&0x04, rpIdHash, credId all checked), falls back to the unlock password, and cancelling aborts without producing a response; the opt-out (\"click only\") is off by default and requires an explicit second confirmation"
+      },
+      "limits": [
+        "As strong as the platform authenticator only: a rooted or compromised OS can satisfy the prompt without a human. Not attestation, not a hardware key."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "conservative-defaults-and-idle-lock",
+      "claim": "Vault defaults are conservative and the vault locks itself when idle.",
+      "mechanism": "Safe container v2: PBKDF2-SHA256 with 600000 <= iterations <= 2000000 (out-of-range rejected before the KDF runs) and AES-256-GCM; idle auto-lock after 10 minutes; unlock passphrase wrapped by a WebAuthn-PRF-derived key locally.",
+      "code": [
+        "private:safe.js#MIN_ITERS",
+        "private:safe.js#MAX_ITERS",
+        "private:app.js#AUTO_LOCK_MS"
+      ],
+      "verify": {
+        "cmd": "manual: inspect an export header; leave the app idle past the lock window",
+        "expect": "iteration count and cipher are visible in the container; the app re-prompts after the lock window"
+      },
+      "limits": [
+        "A weak user passphrase stays weak, and 600k PBKDF2 iterations is a floor, not a target."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "fixed-wire-format",
+      "claim": "The wire format is fixed, self-describing, and rejects ambiguous input.",
+      "mechanism": "PROTO_VER = 4, Ed25519, credId 16 B, pub 32 B, challenge 32 B, sid 32 B, generation u64 big-endian. IDN (xn--) origins, http:// origins, IP literals, userinfo, trailing dots, and leading-zero ports are rejected.",
+      "code": [
+        "src/index.js#assertOrigin",
+        "src/index.js#parseM"
+      ],
+      "verify": {
+        "cmd": "node tools/verify-vectors.mjs --negative",
+        "expect": "7 tamper cases must NOT verify, 7 malformed origins/rpId must be rejected at buildM (CKXK_BAD_ORIGIN / CKXK_ORIGIN_RPID_MISMATCH) — 22/22 PASS"
+      },
+      "limits": [
+        "Protocol document v0.5 is status: draft; a v5 wire change would be a new version byte, never a silent reinterpretation."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "small-countable-surface",
+      "claim": "The key-login attack surface is small and countable.",
+      "mechanism": "4 required server handlers (payload mint with 4 actions, enroll, verify, revoke) plus 2 recommended (GET rp discovery, list devices) = 8 routes; recovery adds 2 optional routes and auth-mode adds rotate/ack.",
+      "code": [
+        "private:rp.js",
+        "private:enroll.js",
+        "private:verify.js",
+        "private:revoke.js",
+        "private:list.js"
+      ],
+      "verify": {
+        "cmd": "node tools/ckxk-selftest.mjs --probe https://your.site/api/keylogin",
+        "expect": "the tool enumerates the endpoints your deployment actually exposes"
+      },
+      "limits": [
+        "Scopes the key-login surface only; the wider account system (registration, TOTP, admin) has more surface."
+      ],
+      "status": "enforced"
+    }
+  ],
+  "notClaimed": [
+    "Equivalent to Passkeys / a WebAuthn implementation: no attestation, no CTAP, no authenticator model, no FIDO certification.",
+    "Realtime relay is impossible: if a user is talked into relaying a live challenge and handing back the response, the attacker gets a session within the TTL.",
+    "The private key is never in memory: a pure-web client holds key material in page memory while unlocked.",
+    "Rollback-proof publishing: no trusted external baseline exists for the published material.",
+    "Third-party audited: no external security audit has been completed.",
+    "Absolute security, or any superlative claim.",
+    "Zero knowledge about users: nickname, public keys, member lists, timestamps, and login metadata are stored."
+  ],
+  "limits": [
+    "Storage is eventually consistent (KV); revoke is confirmed after settle and read-back, not linearizable.",
+    "No independent audit, no published fuzzing harness for parseM, no reproducible build of the app bundle.",
+    "Rate limiting is best-effort per colo; a distributed attempt can exceed it, so put a limiter at your edge.",
+    "Availability on the free tier is best-effort and quota-bounded; no SLA."
+  ],
+  "versions": {
+    "protocol": 4,
+    "doc": "0.5",
+    "keyer": "1.6.91"
+  },
+  "urls": {
+    "self": "https://cryptokey.im/.well-known/ckxk-security.json",
+    "doc": "https://cryptokey.im/ckx/key/security.md",
+    "repo": "https://github.com/imCryptoKey/im-cryptokey",
+    "vectors": "https://cryptokey.im/ckx/key/vectors/ckxk-v1.json",
+    "negativeVectors": "https://cryptokey.im/ckx/key/vectors/ckxk-v1-negative.json",
+    "verifier": "https://cryptokey.im/ckx/key/tools/verify-ckx-vectors.mjs"
+  }
+}

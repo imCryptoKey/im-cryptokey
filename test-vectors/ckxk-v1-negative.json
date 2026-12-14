@@ -1,0 +1,249 @@
+{
+  "spec": "CKXK1",
+  "protoVer": 4,
+  "protoVerHex": "0x04",
+  "generatedAt": "2026-12-14",
+  "note": "Negative / tamper vectors — every case must NOT verify. Run: node tools/verify-vectors.mjs --negative",
+  "encoding": {
+    "hex": "lowercase hex, no 0x prefix",
+    "mLength": "bytes"
+  },
+  "testKey": {
+    "seedHex": "4242424242424242424242424242424242424242424242424242424242424242",
+    "publicKeyHex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+    "publicKeyBase64url": "IVL40Zt5HSRFMkLhXy6rbLfP-ntqXtMAl5YOBpiB2xI",
+    "pkcs8PrefixHex": "302e020100300506032b657004220420",
+    "spkiPrefixHex": "302a300506032b6570032100",
+    "warning": "TEST ONLY — never use in production"
+  },
+  "counts": {
+    "signatureMismatch": 7,
+    "constructionRejected": 7
+  },
+  "cases": [
+    {
+      "id": "origin-and-rpid-altered",
+      "why": "整对换成另一个合法站点（rpId + origin 同步改）：旧签名必须失效 —— 证明签名绑定 origin 字节，而不是「服务端校验 HTTP 头」",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "evil.example.com",
+        "origin": "https://evil.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "mutatedMHex": "434b584b31000402000000106576696c2e6578616d706c652e636f6d0000001c68747470733a2f2f6576696c2e6578616d706c652e636f6d3a3434330000001000112233445566778899aabbccddeeff00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00000000080000000000000001",
+      "mutatedMBytes": 128,
+      "signatureHex": "411f8a34b3fee2b30f1bfe15a8f9bac709a3aecb343259521b4512311a165db16725cf755d1b1d3c18f492fdc274271bd66895910e6ae30b9f12283605184907",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "origin-port-altered",
+      "why": "同 host、端口 443 → 8443（不同 origin）：旧签名必须失效",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:8443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "mutatedMHex": "434b584b310004020000000f6170702e6578616d706c652e636f6d0000001c68747470733a2f2f6170702e6578616d706c652e636f6d3a383434330000001000112233445566778899aabbccddeeff00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00000000080000000000000001",
+      "mutatedMBytes": 127,
+      "signatureHex": "411f8a34b3fee2b30f1bfe15a8f9bac709a3aecb343259521b4512311a165db16725cf755d1b1d3c18f492fdc274271bd66895910e6ae30b9f12283605184907",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "credId-altered",
+      "why": "credId 末位翻转：旧签名必须失效",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeefe",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "mutatedMHex": "434b584b310004020000000f6170702e6578616d706c652e636f6d0000001b68747470733a2f2f6170702e6578616d706c652e636f6d3a3434330000001000112233445566778899aabbccddeefe00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00000000080000000000000001",
+      "mutatedMBytes": 126,
+      "signatureHex": "411f8a34b3fee2b30f1bfe15a8f9bac709a3aecb343259521b4512311a165db16725cf755d1b1d3c18f492fdc274271bd66895910e6ae30b9f12283605184907",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "challenge-altered",
+      "why": "challenge 末位翻转（一次性挑战被换掉）：旧签名必须失效",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff01",
+        "generation": "1"
+      },
+      "mutatedMHex": "434b584b310004020000000f6170702e6578616d706c652e636f6d0000001b68747470733a2f2f6170702e6578616d706c652e636f6d3a3434330000001000112233445566778899aabbccddeeff00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff01000000080000000000000001",
+      "mutatedMBytes": 126,
+      "signatureHex": "411f8a34b3fee2b30f1bfe15a8f9bac709a3aecb343259521b4512311a165db16725cf755d1b1d3c18f492fdc274271bd66895910e6ae30b9f12283605184907",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "generation-plus-one",
+      "why": "代次 +1（换钥后旧断言必须失效）",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "2"
+      },
+      "mutatedMHex": "434b584b310004020000000f6170702e6578616d706c652e636f6d0000001b68747470733a2f2f6170702e6578616d706c652e636f6d3a3434330000001000112233445566778899aabbccddeeff00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00000000080000000000000002",
+      "mutatedMBytes": 126,
+      "signatureHex": "411f8a34b3fee2b30f1bfe15a8f9bac709a3aecb343259521b4512311a165db16725cf755d1b1d3c18f492fdc274271bd66895910e6ae30b9f12283605184907",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "signature-first-byte-flipped",
+      "why": "M 不变、签名首字节翻转：必须验签失败",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "mutatedMHex": "434b584b310004020000000f6170702e6578616d706c652e636f6d0000001b68747470733a2f2f6170702e6578616d706c652e636f6d3a3434330000001000112233445566778899aabbccddeeff00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00000000080000000000000001",
+      "mutatedMBytes": 126,
+      "signatureHex": "401f8a34b3fee2b30f1bfe15a8f9bac709a3aecb343259521b4512311a165db16725cf755d1b1d3c18f492fdc274271bd66895910e6ae30b9f12283605184907",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "cross-purpose-enroll-sig-on-login-m",
+      "why": "把 enroll(kind=0x01) 的合法签名拿去验 login(kind=0x02) 的 M —— kind 在签名字节内，必须拒绝",
+      "baseVector": "enroll-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "mutatedMHex": "434b584b310004020000000f6170702e6578616d706c652e636f6d0000001b68747470733a2f2f6170702e6578616d706c652e636f6d3a3434330000001000112233445566778899aabbccddeeff00000020f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00000000080000000000000001",
+      "mutatedMBytes": 126,
+      "signatureHex": "357990d6026d9243f122b624f62ffcea676f45931b21f1b4ae1e377b67a7f5df1a6409ada476cfc806c2d56aa06eb831fb1379b0a9a1914197e57221ff821b0d",
+      "expect": "signature_mismatch"
+    },
+    {
+      "id": "rpid-mismatch-origin",
+      "why": "rpId 改成 app.example.org 但 origin 仍是 app.example.com —— 参考实现拒构造",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.org",
+        "origin": "https://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_ORIGIN_RPID_MISMATCH"
+    },
+    {
+      "id": "origin-trailing-dot",
+      "why": "host 带尾点 app.example.com. —— 拒构造（不做归一化）",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com.:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_BAD_ORIGIN"
+    },
+    {
+      "id": "origin-plain-http",
+      "why": "http:// 而非 https:// —— 拒构造",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "http://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_BAD_ORIGIN"
+    },
+    {
+      "id": "origin-uppercase-scheme",
+      "why": "HTTPS:// 大小写不同 —— 拒构造（不静默归一化）",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "HTTPS://app.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_BAD_ORIGIN"
+    },
+    {
+      "id": "origin-with-path",
+      "why": "带路径 —— 拒构造",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://app.example.com:443/login",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_BAD_ORIGIN"
+    },
+    {
+      "id": "origin-ip-literal",
+      "why": "IP 字面量 —— 拒构造",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://127.0.0.1:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_BAD_ORIGIN"
+    },
+    {
+      "id": "origin-userinfo",
+      "why": "userinfo 伪装 —— 拒构造",
+      "baseVector": "login-001",
+      "mutatedInput": {
+        "kind": 2,
+        "rpId": "app.example.com",
+        "origin": "https://a.b@x.example.com:443",
+        "credIdHex": "00112233445566778899aabbccddeeff",
+        "challengeHex": "f0e0d0c0b0a090807060504030201000112233445566778899aabbccddeeff00",
+        "generation": "1"
+      },
+      "expect": "construction_rejected",
+      "errorCode": "CKXK_BAD_ORIGIN"
+    }
+  ]
+}
