@@ -84,11 +84,11 @@ node server.mjs          # https://localhost:8787（自签证书，浏览器接�
 
 ```bash
 echo '[{"id":"u-alice","email":"a@example.com","hasCkxk":false}]' > users.json
-node migrate.mjs users.json --sql --out report.json
+node migrate.mjs users.json --sql --out report.json --csv invites.csv
 ```
 
 - **不改你的密码表**，不生成任何密钥（enroll 载荷必须现签，RP 私钥只在你的服务端）。
-- 输出：覆盖率、待绑定名单（含邀请深链）、建表 SQL。
+- 输出：覆盖率、待绑定名单（含邀请深链）、建表 SQL、`invites.csv`（按 50 人一批，直接给客服/运营）。
 - 分批通知即可，不需要停机窗口。
 
 ---

@@ -4,6 +4,7 @@
  *
  *   node migrate.mjs users.json                 # 盘点 + 生成邀请清单
  *   node migrate.mjs users.json --sql           # 顺带打印建表 SQL
+ *   node migrate.mjs users.json --csv invites.csv  # 顺带导出「按批次通知」名单
  *   node migrate.mjs users.json --out report.json
  *
  * users.json 只需两列（其它列原样忽略）：
@@ -21,6 +22,8 @@ const input = args.find((a) => !a.startsWith('--')) || 'users.json';
 const wantSql = args.includes('--sql');
 const outIdx = args.indexOf('--out');
 const outFile = outIdx >= 0 ? args[outIdx + 1] : null;
+const csvIdx = args.indexOf('--csv');
+const csvFile = csvIdx >= 0 ? args[csvIdx + 1] : null;
 
 if (!fs.existsSync(input)) {
   console.error(`❌ 找不到 ${input}\n   示例：echo '[{"id":"u-alice","email":"a@example.com","hasCkxk":false}]' > users.json`);
@@ -73,6 +76,14 @@ if (outFile) {
   fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
   fs.writeFileSync(outFile, `${JSON.stringify(report, null, 2)}\n`);
   console.log(`\n✅ 报告已写入 ${outFile}（含邮箱，勿提交仓库）`);
-} else {
-  console.log('\n（加 --sql 看建表语句；加 --out report.json 落盘）');
 }
+if (csvFile) {
+  // 给运营/客服直接用：Excel 打开就是一列待通知对象（分批发送，别一次群发）
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['id', 'email', 'inviteUrl', 'batch']];
+  missing.forEach((u, i) => rows.push([u.id, u.email, report.needsSecondKey.find((x) => x.id === u.id)?.inviteUrl, Math.floor(i / 50) + 1]));
+  fs.mkdirSync(path.dirname(path.resolve(csvFile)), { recursive: true });
+  fs.writeFileSync(csvFile, `${rows.map((r) => r.map(esc).join(',')).join('\n')}\n`);
+  console.log(`✅ 通知名单已写入 ${csvFile}（${missing.length} 行，batch 列每 50 人一批）`);
+}
+if (!outFile && !csvFile) console.log('\n（加 --sql 看建表语句；加 --out report.json / --csv invites.csv 落盘）');
