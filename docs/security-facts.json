@@ -272,9 +272,10 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
+    "product": "1.6.92",
     "protocol": 4,
-    "doc": "0.5",
-    "keyer": "1.6.91"
+    "protoDoc": "0.5",
+    "keyerArtifact": "1.0.0"
   },
   "urls": {
     "self": "https://cryptokey.im/.well-known/ckxk-security.json",
@@ -283,5 +284,6 @@
     "vectors": "https://cryptokey.im/ckx/key/vectors/ckxk-v1.json",
     "negativeVectors": "https://cryptokey.im/ckx/key/vectors/ckxk-v1-negative.json",
     "verifier": "https://cryptokey.im/ckx/key/tools/verify-ckx-vectors.mjs"
-  }
+  },
+  "versionsNote": "product = package.json version（构建时注入 dist；源文件由 the implementation 断言同源）；protocol = 线格式 0x04；protoDoc = 协议文档版本；keyerArtifact = 单文件产物格式版本"
 }

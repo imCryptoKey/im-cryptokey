@@ -119,12 +119,66 @@ groups **28** · recovery drill **36** · 13/14 locale key sets identical.
 
 ---
 
-## 6. How we suggest you use it (from your V1 position)
+## 6. Three paths, and "when should we be your primary login"
 
-1. **Do not touch your primary login.** V1's bottleneck is not the auth method; replacing it only buys 18–24 days of work with zero user-visible change.
-2. **Coexist** (form A or B, 0.5–1 day): you immediately gain a "new machine / lost device" lifeline; if the primary login breaks, it is still there. That is an availability gain, not a security bet.
-3. **Encrypt private items** (form C, same day): zero hosting, login untouched, and the free tier starts producing value.
-4. **When you actually need "cross-platform portable + recoverable + no platform account"**, consider promoting im-CryptoKey to primary — that is when the platform anchoring in §2 (non-exportable) earns its keep in a security review.
+One thing first: **coexistence is the lowest-friction starting point, not the ceiling of this product.**
+We have no reason to ask anyone to abandon a login that is already shipped and in use — that is someone else's
+existing estate, not our battlefield. The three paths below each stand on their own; pick by your current bottleneck,
+you do not have to decide the destination today.
+
+### 6.1 Path A · Second key (0.5 days)
+
+Primary login untouched; add a parallel path beside it. The gain is **a way back in after a new machine or a lost
+device** — and it stays up when the primary login is down. That is an availability gain, not a security bet, and it
+is the **minimum** bar for any identity scheme, not a ceiling.
+
+### 6.2 Path B · Cover the users who currently cannot sign in (0.5 days, same code as A)
+
+Platform authenticators have a coverage gap: desktop environments without one, old devices, non-mainstream systems —
+those users **cannot get in at all** under the primary login. If their feedback contains "can't sign in", "lost it when
+I changed computers", or "my phone is gone", that is not a security requirement, it is a **user-coverage gap**. The same
+endpoints from Path A close it: issue one pairing, and those users have a path that does not depend on a platform account.
+
+### 6.3 Path C · Encrypt private items (same day, login untouched)
+
+One `packages/ckx` call plus export on the client. Zero hosting, no login change, and the free tier starts producing value.
+
+### 6.4 When to consider promoting im-CryptoKey to primary
+
+Not "when you trust us" — when you need **all four** of the following (any one missing and it is not worth it):
+
+| Condition | Why only this design satisfies all of them |
+|---|---|
+| Users need **cross-platform portability** (new machine, new OS, new browser) | Backup container + recovery codes; platform-bound designs break at the platform boundary |
+| Users need **recoverability** (a lost device must not be a dead end) | 10 one-time recovery codes + two-step atomic recovery + per-key revocation |
+| Users **will not accept an identity root held by a platform account** (a compromised phone-vendor/cloud account must not mean total loss) | Keys on the device, public keys in your own database; the platform account is not the root |
+| A security review requires **non-exportability** | `platform` tier in §2: DEK from the platform secure enclave's PRF; a stolen vault file yields no plaintext |
+
+**One distinction that must be stated clearly about the fourth condition**: the `platform` tier borrows the platform
+authenticator's **PRF hardware capability** — it uses the secure enclave as a key vault. It does **not** hand the identity
+root to a platform account system. These are routinely conflated, but the outcomes are opposite:
+
+- Identity root synced by a platform account: change platform → you cannot get in; platform account compromised → total
+  loss; platform will not let you export → you cannot leave.
+- Identity root that merely borrows PRF hardware: change platform → restore from a passphrase-anchored backup; platform
+  account compromised → irrelevant to login (public keys live in your database); platform will not let you export →
+  you already have a passphrase-anchored backup.
+
+So "non-exportable" is an **optional upgrade**, not "must be built on a platform account". The three tiers migrate at any
+time: portability → passphrase tier, hardware binding → platform tier, both → `both` tier.
+**Treating "replace the platform login ⇒ you must depend on the platform" makes an option into a foundation.**
+
+### 6.5 Three things we say up front
+
+1. **We cannot enforce the origin in the browser** (structural). What we do: forged payloads are impossible (RP private-key
+   signature) + relaying requires the user's active cooperation (real origin in large text + colour fingerprint + a presence
+   gate on every signature). Any "generic client + server challenge" design cannot get browser-level enforcement; we write
+   that down instead of routing around it.
+2. **We cannot provide a server-verifiable presence proof** (structural). The UV assertion's signature can only be verified
+   by the platform authenticator; the server does not have that public key. We provide "client gate + one-shot binding +
+   audit record", not a pretence of something stronger.
+3. **We do not do brand comparisons**, and we do not prove ourselves by disparaging others. Every claim above can be
+   re-run with the commands in `SECURITY-FACTS.md`.
 
 ---
 
