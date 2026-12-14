@@ -120,7 +120,7 @@ const handler = async (req, res) => {
         'set-cookie': `${SESSION_COOKIE}=1; Path=/; SameSite=Lax; HttpOnly`,
         'cache-control': 'no-store',
       });
-      return res.end(JSON.stringify({ ok: true, note: 'demo session（生产 = 密码 + 2FA/Passkey）' }));
+      return res.end(JSON.stringify({ ok: true, note: 'demo session（生产 = 密码 + 2FA）' }));
     }
 
     // 出载荷：{action:'pair'|'enroll'|'login'|'revoke'}

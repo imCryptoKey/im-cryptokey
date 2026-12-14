@@ -50,7 +50,7 @@ memory while unlocked. Both are stated plainly rather than framed as non-issues.
 
 | It is | It is not |
 | --- | --- |
-| A challenge–response login protocol (Ed25519, per-origin keys) | A Passkey/WebAuthn implementation or "equivalent to Passkeys" |
+| A challenge–response login protocol (Ed25519, per-origin keys) | A standards-conformance claim: it is our own protocol, with no attestation and no FIDO certification |
 | A server-side integration contract: 5 endpoints, JSON envelopes | A user database, session store, or account system |
 | Auditable: frozen byte format, test vectors, self-test CLI | A hosted service with an SLA (free tier is best-effort) |
 

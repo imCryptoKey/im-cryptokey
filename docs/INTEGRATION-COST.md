@@ -56,15 +56,17 @@ vectors, the pitfalls list. Counted against *you* — and identical if you migra
    import, the "no credential yet" state, the reminder emails, and the support script for "I never set this
    up". We do not touch your user table, and we do not have an importer for it — there is no data for us to
    import into.
-2. **Your test suite.** Every test that asserted "passkey registered" must be rewritten or deleted. You will
+2. **Your test suite.** Every test that asserted your old scheme registered a credential must be
+   rewritten or deleted. You will
    want new tests for the negative cases (double submission, revoked key, stale generation) — those are the
    ones that catch real bugs, and they are yours to own. We publish vectors so you do not have to invent
    fixtures; we cannot write assertions about your session model.
 3. **Front-end UI.** Buttons, QR rendering, paste fallback, "waiting for your key…" states, the device list
    screen, error copy your users can act on. `docs/BUILD-A-CLIENT.md` describes a client, not your client.
-4. **Deleting the old path.** Removing passkey/WebAuthn code, its dependencies, its feature flags, and its
-   half-finished conditional branches is real work — and it is the same work whether you move to us, to
-   another key scheme, or just to a newer passkey library.
+4. **Deleting the old path.** Removing the auth code you already have (whatever scheme), its
+   dependencies, its feature flags, and its half-finished conditional branches is real work — and it is
+   the same work whether you move to us, to another key scheme, or just to a newer version of your
+   current library.
 5. **The security review of *your* side.** Session lifetime, cookie flags, CSRF, step-up on sensitive
    actions, rate limiting at your edge. Ours stops at "this assertion is valid for this origin"; the rest is
    your application.

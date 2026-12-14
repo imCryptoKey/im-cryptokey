@@ -46,7 +46,7 @@ node tools/verify-vectors.mjs --negative           # tampered inputs must be rej
 
 | Non-claim | Why we will not say it |
 | --- | --- |
-| "Equivalent to Passkeys" / "a WebAuthn implementation" | We are not. No attestation, no CTAP, no authenticator model, no FIDO certification. It is a challenge–response protocol with Ed25519 keys and an optional WebAuthn **PRF** dependency for local unlock |
+| "Standards-certified" / "FIDO-compliant" | It is not, and we do not claim it. No attestation, no CTAP, no authenticator model, no FIDO certification. It is a self-defined challenge–response protocol with Ed25519 keys and an optional WebAuthn **PRF** dependency for local unlock |
 | "Realtime relay is impossible" | False. If a user is talked into handing a live challenge to an attacker and pasting the response back, the attacker gets a session. Only the TTL (≤600 s), one-time claim, and generation fencing shrink the window. See adversary tier **A5** in the threat model |
 | "The private key is never in memory" | False for a pure-web client. While the vault is unlocked, key material exists in the page's memory. A browser cannot do better without a hardware boundary |
 | "Rollback-proof" | No trusted external baseline exists for our published material, so we do not claim it. Detecting a rolled-back document is the reader's job (compare against a pinned hash) |

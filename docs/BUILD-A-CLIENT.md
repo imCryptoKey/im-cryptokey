@@ -96,7 +96,8 @@ Both are offline-friendly; neither needs an account with us.
 
 ## 5. What we do **not** claim
 
-- Not "equivalent to Passkey/WebAuthn". The protocol borrows ideas; it is not that standard.
+- Not a standards-conformance claim. This is a self-defined challenge-response protocol with
+ device-held Ed25519 keys: no attestation, no CTAP, no FIDO certification.
 - Not "phishing impossible". Phishing-resistant **only if** the user checks the domain shown at
  pairing time.
 - Not "works if the site is down" for *the RP you integrate* — the RP is your server; if it is down,

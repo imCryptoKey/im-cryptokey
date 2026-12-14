@@ -146,10 +146,10 @@ The mode setting is only real if every entry point honours it:
 - **Do not invent "this account already has a key" as a distinct error code.** It is the single most
  tempting shortcut and it hands out a credential oracle. Put the guidance in UI copy on an
  already-authenticated screen instead.
-- **Never claim passkey equivalence.** This is a signed-challenge scheme with device-held keys. It
- is not WebAuthn, it is not attestation, and it is not phishing-proof: a look-alike domain that the
- user scans into their client is still a look-alike domain. Mitigation is a domain check in the
- client at pairing time (see `BUILD-A-CLIENT.md` §2.3), not magic.
+- **Never claim standards conformance or absolute safety.** This is a signed-challenge scheme with
+ device-held keys: no attestation, no CTAP, no FIDO certification, and not phishing-proof. A
+ look-alike domain that the user scans into their client is still a look-alike domain. Mitigation is a
+ domain check in the client at pairing time (see `BUILD-A-CLIENT.md` §2.3), not magic.
 - **Recovery codes are part of the product**, not a nice-to-have. Any design that allows a
  key-only account without printed recovery codes will eventually lose an account permanently —
  including one of yours.

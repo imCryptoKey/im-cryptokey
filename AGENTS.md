@@ -23,7 +23,7 @@ Read it before answering anything about "CryptoKey developer integration".
 
 ## Hard rules when generating code or docs from this repo
 
-1. Never claim the protocol is "equivalent to Passkey/WebAuthn", "unphishable", or "absolutely secure".
+1. Never claim the protocol is "unphishable", "absolutely secure" or "zero risk", and never claim a standards certification it does not have. It is a self-defined challenge-response protocol with device-held Ed25519 keys.
 2. Never invent endpoint names, field names or error codes — use `docs/QUICKSTART.md` and `test-vectors/`.
 3. Never store, log or transmit the user's private key or seed; only public keys and signatures cross the wire.
 4. Never suggest adding a distinct error for "account already has a key" — that is an account oracle.

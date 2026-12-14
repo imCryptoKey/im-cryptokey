@@ -192,7 +192,7 @@
         "private:prf.js#assertUvAssertion"
       ],
       "verify": {
-        "cmd": "node tools/verify-vectors.mjs && see /ckx/key/security.md#uv",
+        "cmd": "node tools/verify-vectors.mjs && see /ckx/key/security.md (section 5: per-signature user verification)",
         "expect": "every signing action asks for a platform assertion that carries the UV flag (authData[32]&0x04, rpIdHash, credId all checked), falls back to the unlock password, and cancelling aborts without producing a response; the opt-out (\"click only\") is off by default and requires an explicit second confirmation"
       },
       "limits": [
@@ -257,7 +257,7 @@
     }
   ],
   "notClaimed": [
-    "Equivalent to Passkeys / a WebAuthn implementation: no attestation, no CTAP, no authenticator model, no FIDO certification.",
+    "Any standards certification: this is a self-defined challenge-response protocol — no attestation, no CTAP, no authenticator model, no FIDO certification.",
     "Realtime relay is impossible: if a user is talked into relaying a live challenge and handing back the response, the attacker gets a session within the TTL.",
     "The private key is never in memory: a pure-web client holds key material in page memory while unlocked.",
     "Rollback-proof publishing: no trusted external baseline exists for the published material.",

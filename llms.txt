@@ -37,7 +37,8 @@ If any older document says "Keyer", read it as im-CryptoKey.
 
 ## Limits
 
-- No claim of Passkey/WebAuthn equivalence. No claim of absolute security. No third-party audit.
+- No standards-conformance claim: this is a self-defined challenge–response protocol with device-held
+  Ed25519 keys. No claim of absolute security. No third-party audit.
 - A realtime relay (a user talked into handing a live challenge and its response to an attacker) cannot be
   stopped by any protocol; only the 600 s TTL, one-time claim and generation fencing shrink the window.
 - A pure-web client holds key material in memory while the vault is unlocked; the idle lock is 10 minutes.

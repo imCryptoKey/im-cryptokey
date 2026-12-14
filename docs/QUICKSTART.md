@@ -191,8 +191,8 @@ them in your UI — you know it from that session, not from a distinguishable er
 
 You may say: the credential never leaves the device (non-extractable mode); a breach of your database
 cannot forge a login; replay and cross-site reuse are blocked; phishing is blunted because the signature
-binds the canonical origin and the user checks the domain. You may not say: that this implements
-Passkey/WebAuthn or is equivalent to it, that it stays safe under live relay, that compromise is
+binds the canonical origin and the user checks the domain. You may not say: that this carries a
+standards certification, that it stays safe under live relay, that compromise is
 impossible, or that it is rollback-proof without a trusted baseline. Residual risk: a user can be tricked
 into signing a real site's challenge in im-CryptoKey and relaying the result to that site — common to every
 scheme the browser itself does not enforce.
