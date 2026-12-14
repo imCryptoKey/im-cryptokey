@@ -276,6 +276,146 @@ function packUvProof(assertion) {
   };
 }
 
+// src/uvbridge.js
+var UV_BRIDGE_VERSION = "1.0.0";
+var UV_BRIDGE_CHANNEL = "ckxk-uv-bridge/v1";
+var UV_BRIDGE_CAPS = Object.freeze(["uv-register", "uv-assert", "uv-proof"]);
+var ERR = (code, message) => Object.assign(new Error(message || code), { code });
+function beginUvRegistration({
+  rpId,
+  rpName = "CKX-K",
+  userName = "ckxk-user",
+  userDisplayName,
+  challenge,
+  prfSalt,
+  timeoutMs = 6e4
+} = {}) {
+  if (!rpId) throw ERR("CKXK_UV_CONTEXT_MISSING", "beginUvRegistration \u9700\u8981 rpId");
+  const userId = new Uint8Array(16);
+  const rnd = globalThis.crypto?.getRandomValues;
+  if (!rnd) throw ERR("CKXK_UV_CONTEXT_MISSING", "beginUvRegistration \u9700\u8981 crypto.getRandomValues");
+  rnd(userId);
+  const pk = {
+    challenge: challenge ? typeof challenge === "string" ? unb64u(challenge) : challenge : userId.slice(),
+    rp: { id: rpId, name: rpName },
+    user: { id: userId, name: userName, displayName: userDisplayName || userName },
+    /* 只请求我们需要的两条曲线；顺序即偏好 */
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    authenticatorSelection: {
+      /* 只要设备内置认证器：这是「人在场」的来源，不是可漫游的安全密钥 */
+      authenticatorAttachment: "platform",
+      userVerification: "required",
+      /* 不可发现凭据：不产生云同步的通行密钥，只是本机一个 key handle */
+      residentKey: "discouraged",
+      requireResidentKey: false
+    },
+    timeout: timeoutMs,
+    attestation: "none"
+  };
+  if (prfSalt) {
+    const salt = typeof prfSalt === "string" ? unb64u(prfSalt) : prfSalt;
+    pk.extensions = { prf: { eval: { first: salt } } };
+  }
+  return { publicKey: pk };
+}
+function beginUvAssertion({ rpId, challenge, credentialId, origin, timeoutMs = 6e4 } = {}) {
+  if (!rpId) throw ERR("CKXK_UV_CONTEXT_MISSING", "beginUvAssertion \u9700\u8981 rpId");
+  if (!challenge) throw ERR("CKXK_UV_CONTEXT_MISSING", "beginUvAssertion \u9700\u8981 challenge");
+  if (!origin) throw ERR("CKXK_UV_CONTEXT_MISSING", "beginUvAssertion \u9700\u8981 origin");
+  assertRpIdForOrigin(rpId, origin);
+  const pk = {
+    challenge: typeof challenge === "string" ? unb64u(challenge) : challenge,
+    rpId,
+    userVerification: "required",
+    timeout: timeoutMs
+  };
+  if (credentialId) {
+    pk.allowCredentials = [{ type: "public-key", id: typeof credentialId === "string" ? unb64u(credentialId) : credentialId }];
+  }
+  return { publicKey: pk };
+}
+function assertRpIdForOrigin(rpId, origin) {
+  let host;
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    throw ERR("CKXK_UV_CONTEXT_MISSING", "origin \u4E0D\u662F\u5408\u6CD5 URL");
+  }
+  const id = String(rpId).toLowerCase();
+  if (host === id || host.endsWith(`.${id}`)) return true;
+  throw ERR("CKXK_UV_RP_NOT_SUFFIX", `rpId\u300C${rpId}\u300D\u4E0D\u662F origin host\u300C${host}\u300D\u7684\u53EF\u6CE8\u518C\u57DF\u540E\u7F00\uFF1A\u5E73\u53F0\u8BA4\u8BC1\u5668\u53EA\u80FD\u4E3A\u672C\u57DF\u540D\u51FA\u65AD\u8A00`);
+}
+async function finishUvRegistration(cred) {
+  if (!cred || !cred.response) throw ERR("CKXK_UV_PROOF_MALFORMED", "create() \u6CA1\u6709\u8FD4\u56DE credential");
+  const attObj = cred.response.attestationObject;
+  if (!attObj) throw ERR("CKXK_UV_PROOF_MALFORMED", '\u7F3A\u5C11 attestationObject\uFF08\u6D4F\u89C8\u5668\u53EF\u80FD\u8981\u7D20 attestation: "none" \u4E4B\u5916\u7684\u7B56\u7565\uFF09');
+  const parsed = parseAttestation(new Uint8Array(attObj));
+  if (!parsed || parsed.unsupported || !parsed.raw) {
+    throw ERR("CKXK_UV_UNSUPPORTED_ALG", `\u8BA4\u8BC1\u5668\u516C\u94A5\u7B97\u6CD5\u4E0D\u53D7\u652F\u6301\uFF1A${parsed?.unsupported ?? "unknown"}`);
+  }
+  const uvPub = b64u(parsed.raw);
+  const uvAlg = parsed.alg;
+  const uvFp = await publicKeyFingerprintLocal(parsed.raw);
+  return {
+    uvPub,
+    uvAlg,
+    uvFp,
+    credentialId: b64u(new Uint8Array(cred.rawId))
+  };
+}
+async function finishUvAssertion(cred, { challenge, origin } = {}) {
+  if (!cred || !cred.response) throw ERR("CKXK_UV_PROOF_MALFORMED", "get() \u6CA1\u6709\u8FD4\u56DE credential");
+  const { authenticatorData, clientDataJSON, signature } = cred.response;
+  if (!authenticatorData || !clientDataJSON || !signature) {
+    throw ERR("CKXK_UV_PROOF_MALFORMED", "\u65AD\u8A00\u7F3A\u5C11 authenticatorData / clientDataJSON / signature");
+  }
+  const ad = new Uint8Array(authenticatorData);
+  if (!(ad[32] & UV_FLAG)) throw ERR("CKXK_UV_NOT_PRESENT", "\u8BBE\u5907\u6CA1\u6709\u5B8C\u6210\u7528\u6237\u9A8C\u8BC1\uFF08\u6307\u7EB9/\u9762\u5BB9/\u7CFB\u7EDF\u5BC6\u7801\uFF09");
+  const cd = new Uint8Array(clientDataJSON);
+  const proof = packUvProof({ response: { authenticatorData: ad, clientDataJSON: cd, signature: new Uint8Array(signature) } });
+  if (!proof) throw ERR("CKXK_UV_PROOF_MALFORMED", "\u65E0\u6CD5\u6253\u5305\u65AD\u8A00\uFF08\u5B57\u6BB5\u7F3A\u5931\u6216\u4E0D\u662F ArrayBuffer\uFF09");
+  if (challenge || origin) {
+    try {
+      const cdJson = JSON.parse(new TextDecoder().decode(cd));
+      if (challenge && cdJson.challenge !== challenge) throw ERR("CKXK_UV_CHALLENGE_MISMATCH", "\u65AD\u8A00\u7684 challenge \u4E0E\u672C\u6B21\u4E0D\u7B26");
+      if (origin && cdJson.origin !== origin) throw ERR("CKXK_UV_ORIGIN_MISMATCH", "\u65AD\u8A00\u7684 origin \u4E0E\u672C\u6B21\u4E0D\u7B26");
+    } catch (e) {
+      if (e && e.code) throw e;
+      throw ERR("CKXK_UV_PROOF_MALFORMED", "clientDataJSON \u4E0D\u662F\u5408\u6CD5 JSON");
+    }
+  }
+  return proof;
+}
+async function enforceUvProof({ cred, proof, rpId, challenge, origin, requireUv = false }) {
+  if (!cred?.uvPub) {
+    if (requireUv) return { ok: false, code: "CKXK_UV_NOT_REGISTERED" };
+    return { ok: true, uv: false, skipped: "not-registered" };
+  }
+  if (!proof) return { ok: false, code: "CKXK_UV_NOT_PRESENT" };
+  return verifyUvProof({
+    uvPub: cred.uvPub,
+    uvAlg: cred.uvAlg,
+    uvPubFingerprint: cred.uvFp,
+    proof,
+    rpId,
+    challenge,
+    origin
+  });
+}
+function encodeBridgeRequest({ op, rpId, challenge, credentialId, origin, prfSalt }) {
+  if (!["register", "assert", "caps"].includes(op)) throw ERR("CKXK_UV_BRIDGE_BAD_OP", `\u672A\u77E5\u64CD\u4F5C\uFF1A${op}`);
+  return { channel: UV_BRIDGE_CHANNEL, op, rpId, challenge, credentialId, origin, prfSalt };
+}
+function encodeBridgeResponse(ok, payload) {
+  return ok ? { channel: UV_BRIDGE_CHANNEL, ok: true, ...payload } : { channel: UV_BRIDGE_CHANNEL, ok: false, code: payload?.code || "CKXK_UV_FAILED", message: payload?.message || "" };
+}
+function acceptBridgeMessage(event, expectedOrigin) {
+  if (!event || event.origin !== expectedOrigin) return null;
+  const d = event.data;
+  if (!d || typeof d !== "object" || d.channel !== UV_BRIDGE_CHANNEL) return null;
+  return d;
+}
+
 // src/index.js
 var PROTO_VER = 4;
 var MAGIC = "CKXK1";
@@ -541,14 +681,26 @@ export {
   KIND,
   MAGIC,
   PROTO_VER,
+  UV_BRIDGE_CAPS,
+  UV_BRIDGE_CHANNEL,
+  UV_BRIDGE_VERSION,
   UV_FLAG,
+  acceptBridgeMessage,
   assertOrigin,
+  assertRpIdForOrigin,
   base32,
+  beginUvAssertion,
+  beginUvRegistration,
   buildEnvelope,
   buildM,
   coseToRaw,
   src_default as default,
   derToRaw,
+  encodeBridgeRequest,
+  encodeBridgeResponse,
+  enforceUvProof,
+  finishUvAssertion,
+  finishUvRegistration,
   importPrivateKeyPkcs8,
   importPublicKey,
   packUvProof,

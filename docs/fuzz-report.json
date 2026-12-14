@@ -1,0 +1,16 @@
+{
+  "generatedAt": "2026-12-14T14:21:40.844Z",
+  "iters": 10000000,
+  "durationMs": 63700,
+  "ops": {
+    "structural": 4000000,
+    "mutation": 6000000
+  },
+  "results": {
+    "ok": 659386,
+    "threwCkxk": 9340614,
+    "unexpected": 0,
+    "hangs": 0
+  },
+  "unexpectedSamples": []
+}

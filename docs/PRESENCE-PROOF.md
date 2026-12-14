@@ -1,4 +1,4 @@
-# Server-verifiable presence proof (v1.6.93)
+# Server-verifiable presence proof (v1.6.94)
 
 This document answers one question that earlier versions got wrong:
 
@@ -88,6 +88,42 @@ if (cred.uvPub) {
 **Order matters**: consume the challenge *before* verifying, and treat a failed attempt as burning the challenge.
 The proof is bound to the challenge, so the challenge itself is what prevents replay — not the proof.
 
+## 4.5 Where this can run — and the one thing it requires
+
+Presence proof inherits a browser constraint we cannot code around, so it belongs in the document rather than in a
+footnote:
+
+> An authenticator binds every assertion to `SHA-256(rpId)`, and browsers refuse to create or use a credential whose
+> `rpId` is not the current page's host or a registrable-domain suffix of it.
+
+Therefore a keyer served from `cryptokey.im` can only produce assertions for `cryptokey.im`. If your RP lives at
+`app.example.com`, those assertions will fail your check — correctly. No protocol change removes this; it is the
+protection, not a defect.
+
+What follows is narrower than "you must self-host": **one platform-authenticator operation has to happen under your
+domain.** Everything else — login key, encrypted backup, recovery codes, migration — keeps working wherever the keyer is
+served from.
+
+| Shape | Who serves the UV step | Strong mode | Supply-chain single point |
+|---|---|---|---|
+| Self-host the keyer (single HTML file) | you | yes | none — you pin the hash |
+| Hosted keyer + a bridge page in your domain | you (one page) | yes | login-key half only |
+| `<rp>.cryptokey.im` subdomain | us | yes | yes — we do not recommend it |
+
+The middle row is the one worth knowing: a bridge is a page, not a product. A runnable reference implementation ships in
+this repository under `sample/ckxk-uv-bridge/` (and as `ckxk-uv-bridge.zip` on the site):
+
+```
+node sample/ckxk-uv-bridge/server.mjs    # ~180 lines, zero deps; rpId = localhost, not us
+# ① enroll this device ② sign in, strong mode ③ read the server log
+node sample/ckxk-uv-bridge/test.mjs      # 34 assertions, no browser needed
+```
+
+The contract test asserts, among others: a cross-registrable-domain `rpId` is refused before the browser does
+(`CKXK_UV_RP_NOT_SUFFIX`); `UV=0` is refused locally *and* by the server; a challenge is single-use (replay → 401); an
+assertion signed by a different key than the enrolled one is refused; and the server log carries `rpId`,
+`rpIdHashInAuthData`, `expectedRpIdHash` — the three fields an external reviewer asks for.
+
 ## 5. What is still impossible (do not over-claim)
 
 - **"A human body is in front of the screen"** — unprovable by anyone. Platform vendors verify the same UV bit the
@@ -110,6 +146,7 @@ protocol's.
 node tools/test-uv-proof.mjs                  # 23 assertions: 2 positive algorithms + 14 negative + semantics
 node the implementation          # 11 assertions: wiring in the reference RP, incl. zero-regression
 node sample/ckxk-coexist/test.mjs           # 28 assertions: the coexist glue, incl. 6 presence-proof cases
+node examples/ckxk-uv-bridge/test.mjs         # 34 assertions: bridge + real HTTP RP (rpId != cryptokey.im)
 ```
 
 The tests play the role of the platform authenticator (real Ed25519 / ES256 keys, real `authData`, real signatures).

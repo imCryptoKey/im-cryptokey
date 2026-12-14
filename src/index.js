@@ -343,3 +343,18 @@ export {
   ED_FLAG,
   CborError,
 } from './uvproof.js';
+
+export {
+  UV_BRIDGE_VERSION,
+  UV_BRIDGE_CHANNEL,
+  UV_BRIDGE_CAPS,
+  beginUvRegistration,
+  beginUvAssertion,
+  finishUvRegistration,
+  finishUvAssertion,
+  enforceUvProof,
+  assertRpIdForOrigin,
+  encodeBridgeRequest,
+  encodeBridgeResponse,
+  acceptBridgeMessage,
+} from './uvbridge.js';

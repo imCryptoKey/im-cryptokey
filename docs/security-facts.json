@@ -2,12 +2,20 @@
   "schema": "ckxk-security-facts/1",
   "updated": "2026-12-14",
   "protoVer": 4,
-  "product": "im-CryptoKey (CKX-K) key login",
+  "product": "1.6.94",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
+  "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
   "claims": [
     {
       "id": "origin-in-signed-bytes",
+      "codeRefs": [
+        "src/index.js",
+        "the implementation",
+        "src/index.js"
+      ],
+      "command": "node tools/verify-vectors.mjs",
+      "lastVerified": "2026-12-14",
       "claim": "The requesting origin is inside the signed bytes, so a signature cannot be replayed at another origin.",
       "mechanism": "M = 'CKXK1' || 0x00 || ver || kind || f(rpId) || f(origin) || f(credId) || f(challenge) || u64BE(generation). The F1 air-gap envelope 'CKXKE1' also carries origin. Any change to origin changes M and the Ed25519 signature stops verifying.",
       "code": [
@@ -25,6 +33,13 @@
     },
     {
       "id": "challenge-one-time-claim",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node sample/ckxk-coexist/test.mjs",
+      "lastVerified": "2026-12-14",
       "claim": "A challenge can be redeemed exactly once, including under concurrent submission.",
       "mechanism": "Claim by unique insert / SET NX on the KV path, atomic INSERT ... ON CONFLICT DO NOTHING on the D1 path, then immediate delete. verify order: rate limit -> claim -> purpose and credId match -> credential state -> generation -> signature -> session.",
       "code": [
@@ -43,6 +58,13 @@
     },
     {
       "id": "challenge-ttl-paired",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Challenge lifetime is bounded and the displayed TTL equals the redemption window.",
       "mechanism": "RP_CHAL_TTL_SEC = 600 and RP_CHAL_MAX_AGE_SEC = 600 for keyer payloads; CHAL_MAX_AGE_SEC = 180 elsewhere. The record stores maxAgeSec and redemption prefers it.",
       "code": [
@@ -61,6 +83,13 @@
     },
     {
       "id": "generation-fencing",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Signatures are bound to a credential and account generation, so revoke and replace kill in-flight challenges.",
       "mechanism": "verify checks cred.generation and acct.generation against values frozen into the challenge record; mismatch returns CKXK_STALE_GENERATION (409). Enroll (with or without 'replaces') and revoke bump the account generation.",
       "code": [
@@ -79,6 +108,13 @@
     },
     {
       "id": "failure-lockout",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Five failed assertions lock the credential for 15 minutes, and a locked credential is not even granted a payload.",
       "mechanism": "noteFailure()/clearFailure() counters with LOCK_SEC = 15 * 60; isLocked() runs before claim in verify and before minting in the payload endpoint, and a locked credential answers with the same generic body as an unknown account.",
       "code": [
@@ -97,6 +133,12 @@
     },
     {
       "id": "no-account-oracle",
+      "codeRefs": [
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "The anonymous payload endpoint does not reveal whether an account exists.",
       "mechanism": "action:'login' needs no session. Unknown nickname, no active credential, credential not a member, and locked credential all return the identical not_allowed body; per-nickname rate limit runs before the store read; assertion failures collapse to a single 401 CXKX_ASSERTION_INVALID.",
       "code": [
@@ -114,6 +156,13 @@
     },
     {
       "id": "recovery-codes-hashed-one-time",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Recovery codes are hashed at rest, single-use, and revocable.",
       "mechanism": "RECOVERY_COUNT = 10; only SHA-256 digests stored; consumption is an atomic remove-if-present (mutateKV) so concurrent use has one winner; constant-time compare that scans every entry; 'rotate' issues a fresh set and invalidates the old immediately; 'ack' records user confirmation. Key-only accounts (auth_mode='keyer') only.",
       "code": [
@@ -133,6 +182,13 @@
     },
     {
       "id": "devices-capped-and-revocable",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Devices are capped at 10 per account, enumerated, and revoked one at a time.",
       "mechanism": "Account holds a member list; maxKeys: 10; each entry has credId, generation, addedAt, lastUsedAt. Revoking one member leaves others active and clears the pointer only if it still points at the revoked key. Revoking another device needs a session plus a TOTP code.",
       "code": [
@@ -151,6 +207,12 @@
     },
     {
       "id": "private-key-never-leaves-device",
+      "codeRefs": [
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "The user's private key never reaches the server; only the public key is stored.",
       "mechanism": "enroll stores pub (32 B base64url) and nothing secret-shaped; login verifies a signature over server-minted bytes against that public key; no code path accepts a private key, seed, or passphrase.",
       "code": [
@@ -168,6 +230,12 @@
     },
     {
       "id": "rp-key-not-on-login-path",
+      "codeRefs": [
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "The RP long-term private key signs only the air-gap envelope and is never used to verify a login.",
       "mechanism": "CKXKE1 envelope proves which RP minted a payload for the file:// single-file client. Login assertions verify against the user's public key. From v1.6.91 the seed lives only in the Pages secret store; storage holds the public key only, and clients pin kid.",
       "code": [
@@ -185,6 +253,14 @@
     },
     {
       "id": "per-signature-user-verification",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "src/uvproof.js",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Every signature can require a fresh platform user-verification assertion (v1.6.91).",
       "mechanism": "Before signing, request one platform authenticator assertion and validate the UV bit in authenticatorData (offset 32, 0x04) plus rpIdHash and credential id; the request flag alone is not trusted. Fallback when the platform is unavailable is entering the unlock passphrase. 'Click only' is an explicit opt-out, off by default.",
       "code": [
@@ -202,6 +278,13 @@
     },
     {
       "id": "conservative-defaults-and-idle-lock",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "Vault defaults are conservative and the vault locks itself when idle.",
       "mechanism": "Safe container v2: PBKDF2-SHA256 with 600000 <= iterations <= 2000000 (out-of-range rejected before the KDF runs) and AES-256-GCM; idle auto-lock after 10 minutes; unlock passphrase wrapped by a WebAuthn-PRF-derived key locally.",
       "code": [
@@ -220,6 +303,12 @@
     },
     {
       "id": "fixed-wire-format",
+      "codeRefs": [
+        "src/index.js",
+        "src/index.js"
+      ],
+      "command": "node tools/verify-vectors.mjs --negative",
+      "lastVerified": "2026-12-14",
       "claim": "The wire format is fixed, self-describing, and rejects ambiguous input.",
       "mechanism": "PROTO_VER = 4, Ed25519, credId 16 B, pub 32 B, challenge 32 B, sid 32 B, generation u64 big-endian. IDN (xn--) origins, http:// origins, IP literals, userinfo, trailing dots, and leading-zero ports are rejected.",
       "code": [
@@ -237,6 +326,15 @@
     },
     {
       "id": "small-countable-surface",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
       "claim": "The key-login attack surface is small and countable.",
       "mechanism": "4 required server handlers (payload mint with 4 actions, enroll, verify, revoke) plus 2 recommended (GET rp discovery, list devices) = 8 routes; recovery adds 2 optional routes and auth-mode adds rotate/ack.",
       "code": [
@@ -254,6 +352,29 @@
         "Scopes the key-login surface only; the wider account system (registration, TOTP, admin) has more surface."
       ],
       "status": "enforced"
+    },
+    {
+      "id": "uv-any-domain",
+      "codeRefs": [
+        "src/uvproof.js",
+        "src/uvbridge.js",
+        "examples/ckxk-uv-bridge/server.mjs",
+        "examples/ckxk-uv-bridge/test.mjs"
+      ],
+      "command": "node examples/ckxk-uv-bridge/test.mjs",
+      "lastVerified": "2026-12-14",
+      "claim": "Server-verifiable presence proof does not require cryptokey.im: an RP on any host can verify it against the platform key it enrolled.",
+      "mechanism": "The proof is bound to SHA-256(rpId) by the authenticator, so whichever host performs the platform operation is the only one that can verify it. The sample RP runs with rpId=localhost, issues a one-shot challenge, stores the COSE public key parsed from attestationObject, and verifies authData rpIdHash + UV bit + clientDataJSON challenge/origin + the signature. No cryptokey.im runtime is involved at any step.",
+      "code": [
+        "public:src/uvproof.js",
+        "public:src/uvbridge.js",
+        "public:sample/ckxk-uv-bridge/server.mjs",
+        "public:sample/ckxk-uv-bridge/test.mjs"
+      ],
+      "verify": {
+        "cmd": "node examples/ckxk-uv-bridge/test.mjs",
+        "expect": "34 passed, 0 failed — includes replay refusal (single-use challenge), key-substitution refusal, UV=0 refusal, and server log fields rpId / rpIdHashInAuthData / expectedRpIdHash"
+      }
     }
   ],
   "notClaimed": [
@@ -272,7 +393,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.6.93",
+    "product": "1.6.94",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

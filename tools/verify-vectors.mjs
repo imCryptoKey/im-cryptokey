@@ -54,7 +54,11 @@ async function loadReference(dir) {
     path.resolve(dir, '../src/index.js'),
     /* 平铺下载（只下一个目录：verify-ckx-vectors.mjs + ckxk.esm.js + 两个向量文件） */
     path.resolve(dir, 'ckxk.esm.js'),
+    path.resolve(dir, 'sdk.mjs'),
     path.resolve(dir, '../../src/index.js'),
+    /* 本站静态目录：/ckx/key/tools/ → SDK 在 /ckx/key/sdk/ */
+    path.resolve(dir, '../sdk/ckxk.esm.js'),
+    path.resolve(dir, '../sdk/sdk.mjs'),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return { mod: await import(new URL(`file://${p}`).href), path: p };
@@ -70,6 +74,8 @@ function loadVectorsDir(dir) {
     /* 平铺下载：向量与脚本在同一目录 */
     dir,
     path.resolve(dir, 'vectors'),
+    /* 本站静态目录：/ckx/key/tools/ → 向量在 /ckx/key/vectors/ */
+    path.resolve(dir, '../vectors'),
     /* 主仓 / 公仓 */
     path.resolve(dir, '../../docs/ckx/test-vectors'),
     path.resolve(dir, '../test-vectors'),

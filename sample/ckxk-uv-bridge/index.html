@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CKX-K 强档沙箱 · 服务端可验证的在场证明</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans SC", sans-serif; margin: 0; padding: 24px; max-width: 760px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { color: #666; margin: 0 0 20px; font-size: 14px; }
+  button { font: inherit; padding: 12px 18px; border-radius: 10px; border: 1px solid #8884; background: #3b82f6; color: #fff; cursor: pointer; min-height: 44px; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; color: inherit; border-color: #8886; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+  pre { background: #8881; padding: 12px; border-radius: 10px; overflow: auto; max-height: 320px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .k { display: inline-block; min-width: 96px; color: #666; }
+  ol { padding-left: 20px; }
+  code { background: #8881; padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<h1>CKX-K 强档沙箱</h1>
+<p class="sub">证明「服务端可验证的在场证明」不要求 <code>cryptokey.im</code>：本页的 rpId 是 <code id="rpid">localhost</code>。</p>
+
+<ol>
+  <li>点「① 登记这台设备」→ 系统会要一次指纹 / 面容 / 系统密码。</li>
+  <li>点「② 用强档登录」→ 再一次。</li>
+  <li>看下面的结果。<b>服务端</b>会用配对时登记的公钥验这次断言（不是页面自己说自己对）。</li>
+</ol>
+
+<div class="row">
+  <button id="bind">① 登记这台设备</button>
+  <button id="login" class="ghost" disabled>② 用强档登录</button>
+</div>
+
+<div id="out">
+  <div><span class="k">rpId</span><code id="o-rp"></code></div>
+  <div><span class="k">origin</span><code id="o-org"></code></div>
+  <div><span class="k">公钥算法</span><code id="o-alg">—</code></div>
+  <div><span class="k">指纹</span><code id="o-fp">—</code></div>
+  <div><span class="k">凭据</span><code id="o-cid">—</code></div>
+</div>
+
+<h3 style="font-size:15px;margin:20px 0 6px">服务端返回</h3>
+<pre id="log">（尚未操作）</pre>
+
+<script type="module" src="./bridge.js"></script>
+</body>
+</html>

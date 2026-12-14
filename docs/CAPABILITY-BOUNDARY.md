@@ -94,6 +94,31 @@ step that consumes the challenge, so it cannot be replayed across challenges and
 public key was registered at pairing). No change to `M`'s byte layout is needed, so frozen vectors and shipped clients
 stay valid.
 
+### 3.2b Where presence proof can run (the rpId constraint)
+
+One browser rule decides this, so we state it instead of leaving it to be discovered during integration:
+
+> Authenticators bind each assertion to `SHA-256(rpId)`, and browsers refuse to create or use a credential whose `rpId`
+> is not the current page's host or a registrable-domain suffix of it.
+
+Consequence: a keyer served from `cryptokey.im` can produce assertions **for `cryptokey.im` only**. If your RP is at
+`app.example.com`, those assertions will not validate at your server — correctly. No protocol change removes this.
+
+What this requires is narrower than "self-host everything": **one platform-authenticator operation must occur under your
+domain.** Login key, encrypted backup, recovery codes and migration are unaffected and keep working wherever the keyer is
+served from.
+
+| Shape | Who serves the UV step | Strong mode | Supply-chain single point |
+|---|---|---|---|
+| Self-host the keyer (single HTML file, `file://` works) | you | yes | none — you pin the hash |
+| Hosted keyer + a bridge page in your domain | you (one page) | yes | login-key half only |
+| `<rp>.cryptokey.im` subdomain | us | yes | yes — not recommended |
+
+Runnable reference: `sample/ckxk-uv-bridge/` (also `ckxk-uv-bridge.zip` on the site). `node server.mjs` starts a real RP
+with `rpId = localhost` — deliberately not us — and `node test.mjs` runs 34 assertions with no browser, including replay
+refusal, key-substitution refusal, `UV=0` refusal, and the server log fields (`rpId`, `rpIdHashInAuthData`,
+`expectedRpIdHash`) an external reviewer asks for.
+
 ### 3.3 Availability and dependencies
 
 - The keyer is **fully self-hostable** (single-file HTML that runs from `file://`; or `packages/ckxk` bundled into your own client). You depend on the **protocol**, not on the `cryptokey.im` runtime; there is no availability dependency on our domain.

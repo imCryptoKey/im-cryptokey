@@ -155,3 +155,64 @@ of a browser-only system; we say so instead of implying otherwise.
 6. The anonymous payload endpoint never reveals whether a nickname exists, and never mints while locked.
 
 If you find a case where one of these six does not hold, that is a vulnerability report — see `SECURITY.md`.
+
+## Threat A9 — the keyer you load is not the keyer we wrote
+
+Every tier above assumes the client code is honest. This one does not: somebody who can write to our
+release path (our account, our build host, our CDN, or the key that signs the artifact) serves a keyer that
+signs whatever they choose, with the user's vault already open in front of it.
+
+The impact depends entirely on **who served the bytes**, so it is answered per deployment form instead of as
+one number. "Zero" below means zero exposure to a compromise of *our* distribution — not zero risk.
+
+| Deployment form | Impact if the distributed keyer is tampered | Zero? | Who carries it |
+| --- | --- | --- | --- |
+| **Self-hosted, pinned** — you vendor `ckxk-keyer.html` (or bundle `src/index.js`) and update it deliberately | None from our side: users run the bytes you pinned. The residual is your own update step and the integrity of your own origin | **Yes**, for our distribution — not for yours | **You**: pin the hash, and verify the detached signature against a key you obtained off-line |
+| **Self-hosted, auto-updated from us** — the page pulls "latest" at load time, or you re-sync unattended | Identical to the hosted row below. The pin was nominal | **No** — the pin is the only thing that made it zero | **You**, at the moment you chose auto-update |
+| **Hosted by us** — users open the keyer served from `cryptokey.im` | The tampered page runs in the user's browser beside an unlocked vault: it can read decrypted items and sign assertions for **any origin whose key is in that vault**, not only ours. Bounded by the idle auto-lock and by the per-signature user-verification prompt — which a tampered page can mislabel, because it owns the UI | **No** | **We** detect it after the fact (hashes, signature); **each RP** must revoke and rotate; **the user cannot tell** |
+| **Subdomain of ours** — your RP at `<rp>.cryptokey.im` | Same as hosted: bytes on a name we own are ours to serve. And the origin string legitimately contains our brand, so "check the host name" stops discriminating (next section) | **No** | Neither side can prove honesty to the user: we own the name, you own the application |
+
+So, to the direct question: **the impact on a self-hosted integrator is zero if you pin, and equal to the
+hosted row if you auto-update.** There is no third case, and we would rather write that down than sell the
+hosted form as equivalent.
+
+### What we actually do, and what each control does not cover
+
+| Control | Covered | Not covered |
+| --- | --- | --- |
+| `sdk/MANIFEST.json` — per-file `sha256` and `sha384`; page manifests also carry `sourceDigest` and `releasePublicKey` | You can tell that a file changed, and diff it against a copy you already trust | Detecting is not preventing; a hash fetched from the same server as the file proves nothing |
+| Detached Ed25519 signature over the single-file artifact — `ckxk-keyer.html.sig`, plus `signature`, `htmlSha256`, `htmlSha384` in the artifact `MANIFEST.json` | Whoever holds the release public key can prove the artifact was signed by it | Only if that key reached you **off this site**. A signature checked against a key you also downloaded is theatre |
+| Subresource integrity on every script and stylesheet our pages load (`sha384` + `crossorigin`), re-checked against the real bytes before each deploy | A swapped asset inside an already-trusted page fails loudly and does not execute | It cannot cover the HTML that carries the digests, and it never covers artifacts you fetch separately |
+| Content security policy — `frame-ancestors 'none'` and `X-Frame-Options: DENY` on our pages; inside the keyer artifact `connect-src 'none'` plus a runtime gate that throws on `fetch` / `XHR` / `WebSocket` / `sendBeacon` | The keyer cannot quietly exfiltrate to a third party and cannot be framed into a phishing page | A tampered bundle ships its own policy: CSP is enforced by whoever serves the bytes |
+| One release path — a single script that builds, re-checks SRI against real bytes, scans tracked files for key material, **refuses to deploy an unsigned artifact**, runs the offline protocol and API suites, then deploys. CI cannot deploy: it builds deliberately unsigned artifacts and asserts that they do not claim to be signed | There is no path from a green CI run to production, and an unsigned build cannot ship | It runs on one machine, under one operator |
+
+### What is not there
+
+- **No two-person release control.** One operator holding the signing key and the deployment credentials can
+  ship a tampered build that passes every gate — the gates check consistency, not intent. We will not call
+  that "dual control".
+- **No transparency log, no reproducible-build attestation.** A release signed by our key looks exactly like a
+  release we made, and nobody but us can rebuild the artifact byte-for-byte and compare. If you need that
+  property, host your own copy — a single file is the whole point of it.
+- **No key pinning in the hosted flow.** An integrator who pins the SDK hash in their own build gets the first
+  row; an end user who types the domain gets TLS and our word.
+- **Revocation is not federated.** We can tell integrators that a release was bad. We cannot revoke an
+  assertion a tampered page already minted. Each RP's own revoke path is the only brake, which is why
+  `RECOVERY-AND-DEVICES.md` treats revoke as a first-class flow rather than an afterthought.
+
+## Deployment forms: cookies, certificates, and the phishing surface
+
+Asked with the subdomain form in mind, so answered as ownership facts rather than assurances.
+
+| Surface | Who owns it | Consequence |
+| --- | --- | --- |
+| Origin isolation | The browser, per **host**: `a.cryptokey.im` and `b.cryptokey.im` are different origins with different keys | Per-origin keys behave as designed — one RP's key is never offered to another origin, including under our apex |
+| Cookies | You set them; the scope is your choice. With `Domain=cryptokey.im` the cookie is **shared with every subdomain of the apex**, including pages we serve | Parent-domain cookies are not isolation. Use host-only cookies (`__Host-` prefix, no `Domain` attribute), one per RP, or you have imported our blast radius |
+| Certificates | Ours: the TLS certificate for `*.cryptokey.im`, and the account behind it, are under our control | Your transport security inherits our account. Bringing your own certificate does not change that you are on a name we own — the subdomain is a brand loan, not a security boundary |
+| HSTS | Ours: `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` on the apex | Every subdomain must be HTTPS-only; plaintext on your subdomain becomes unreachable, and you cannot relax it while staying under the apex |
+| Phishing surface | Split. The host name carries our brand, so "the URL says cryptokey.im" stops being evidence of anything | Lookalikes (`cryptokey.im.<your-domain>`, `cryptokey-login.im`) are far more convincing against a branded subdomain than against your own domain. Origin binding still rejects them — the user is the weak link, not the check |
+| Reputation | Shared | A bad deployment on one subdomain spends trust the whole apex borrows: you inherit our incidents, and we inherit yours |
+
+Our recommendation in one line: **host on your own domain and vendor the keyer.** The subdomain form is fine
+for a demo and the worst of the three for a login root — it takes the blast radius of the hosted form without
+giving you the control of the self-hosted one.
