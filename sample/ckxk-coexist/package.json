@@ -1,0 +1,12 @@
+{
+  "name": "ckxk-coexist",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "im-CryptoKey 并存集成示例：主登录不动，加一条并行通路（挑战 / 验回执 / 绑第二把钥匙）",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs"
+  }
+}

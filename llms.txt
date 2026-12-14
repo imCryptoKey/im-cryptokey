@@ -22,6 +22,9 @@ If any older document says "Keyer", read it as im-CryptoKey.
 - Machine-readable ledger: https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/security-facts.json
 - Threat model (adversary tiers + residual risk): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/THREAT-MODEL.md
 - Integration cost (build vs. ship, and whose debt migration is): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/INTEGRATION-COST.md
+- Capability boundary (what we cannot do, stated up front): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/CAPABILITY-BOUNDARY.md
+- Coexistence in under a day: https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/COEXIST.md
+- Three anchoring tiers (non-exportable platform key): https://cryptokey.im/ckx/key/platform-anchoring.md
 - Recovery and devices (codes, device list, rotation): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/RECOVERY-AND-DEVICES.md
 - Reproduce the vectors locally: `node tools/ckxk-selftest.mjs --vectors` · `node tools/verify-vectors.mjs` · `node tools/verify-vectors.mjs --negative`
 - SDK: https://cryptokey.im/ckx/key/sdk/ckxk.esm.js

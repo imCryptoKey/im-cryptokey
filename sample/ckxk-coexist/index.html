@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ckxk-coexist · 并存集成示例</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font: 14px/1.6 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+         background: #0b0f16; color: #e6edf3; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.hint { color: #8b98a9; margin: 0 0 16px; font-size: 13px; }
+  section { border: 1px solid #1f2a38; border-radius: 10px; padding: 12px; margin-bottom: 12px; background: #0f1520; }
+  section h2 { font-size: 14px; margin: 0 0 8px; color: #9fd1ff; }
+  button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #2b3a4d;
+           background: #16202e; color: #e6edf3; cursor: pointer; }
+  button:hover { background: #1c2a3c; }
+  button.primary { background: #ffb02e; border-color: #ffb02e; color: #1a1200; font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; font-size: 12px; color: #8fe3a2;
+        background: #080c12; border: 1px solid #1f2a38; border-radius: 8px; padding: 8px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #16202e;
+           color: #ffc35b; font-family: ui-monospace, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>ckxk-coexist · 并存集成示例</h1>
+<p class="hint">
+  主登录（密码）<b>一行不动</b>；这里只演示并行的第二条通路：<br>
+  ① 建立会话 → ② 出挑战（带 <code>envSig</code>）→ ③ 验回执 → ④ 绑第二把钥匙。
+</p>
+
+<section>
+  <h2>① 主登录（你的现有实现）</h2>
+  <div class="row">
+    <button data-act="login" class="primary">用密码登录（假实现）</button>
+    <span class="badge" id="state">未登录</span>
+  </div>
+</section>
+
+<section>
+  <h2>② 出挑战（im-CryptoKey 登录载荷）</h2>
+  <div class="row">
+    <button data-act="challenge">拿一张登录挑战</button>
+  </div>
+  <pre id="payload">（点上面按钮）</pre>
+</section>
+
+<section>
+  <h2>③ 验回执（sid 一次性消费）</h2>
+  <p class="hint">真实环境：把 ② 的载荷送进 im-CryptoKey，拿回签名回执粘到这里。</p>
+  <div class="row"><button data-act="verify">用刚才的回执登录</button></div>
+  <pre id="verify">（点上面按钮）</pre>
+</section>
+
+<section>
+  <h2>④ 绑第二把钥匙（换机 / 第二台设备）</h2>
+  <div class="row"><button data-act="bind">出绑定载荷</button></div>
+  <pre id="bind">（点上面按钮）</pre>
+</section>
+
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  let current = null; // 演示用：记住最近一张挑战
+  const call = async (url, init) => {
+    const r = await fetch(url, { credentials: 'include', ...init });
+    return { status: r.status, body: await r.json() };
+  };
+
+  document.addEventListener('click', async (e) => {
+    const act = e.target?.dataset?.act;
+    if (!act) return;
+    if (act === 'login') {
+      const r = await call('/api/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"userId":"u-alice"}' });
+      $('state').textContent = r.body.ok ? `已登录 ${r.body.userId}` : '登录失败';
+    }
+    if (act === 'challenge') {
+      const r = await call('/api/ckxk/challenge');
+      current = r.body;
+      $('payload').textContent = JSON.stringify(r.body, null, 2);
+    }
+    if (act === 'verify') {
+      // 真实实现：这里应该是「把 ② 的载荷给 im-CryptoKey，拿回 { sid, credId, sig }」
+      $('verify').textContent = '真实环境需要 im-CryptoKey 回执（本 demo 不内置签名器）。\n' +
+        '协议契约由 node test.mjs 全量覆盖（19 条）。';
+    }
+    if (act === 'bind') {
+      const r = await call('/api/ckxk/bind?pub=&credId=');
+      $('bind').textContent = JSON.stringify(r.body, null, 2);
+    }
+  });
+</script>
+</body>
+</html>

@@ -68,6 +68,8 @@ docs/SECURITY-FACTS.md  security claims ledger: mechanism / code / reproduce / l
 docs/security-facts.json machine-readable ledger (schema ckxk-security-facts/1)
 docs/THREAT-MODEL.md  adversary tiers and residual risk
 docs/INTEGRATION-COST.md what you build vs. what we ship, and whose debt migration is
+docs/CAPABILITY-BOUNDARY.md  capability matrix + the two structural boundaries (browser-enforced origin / server-verifiable presence)
+docs/COEXIST.md  coexistence in under a day: 3 endpoints + 1 button + 1 table
 docs/RECOVERY-AND-DEVICES.md recovery codes, device list, revoke, rotation sequences
 tools/verify-vectors.mjs  re-sign + verify published vectors; --negative for the reject cases
 test-vectors/ckxk-v1-negative.json inputs that must be rejected
@@ -77,6 +79,7 @@ docs/zh/payloads.md QR / F1 envelope wire format — Chinese original
 test-vectors/   frozen vectors (byte-exact)
 tools/ckxk-selftest.mjs --vectors (local, offline) | --probe <url>
 sample/ckxk-rp-min/ minimal zero-dependency Node RP you can run locally
+sample/ckxk-coexist/ coexistence sample: primary login untouched, parallel im-CryptoKey path
 ```
 
 Both `BUILD-A-CLIENT.md` (client) and `AUTH-MODES.md` (account) are written to be **replicated without
