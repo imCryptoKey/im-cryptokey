@@ -4,6 +4,278 @@
  *  Zero dependencies. WebCrypto only (browser or Node >= 20).
  */
 
+// src/uvproof.js
+var UV_FLAG = 4;
+var AT_FLAG = 64;
+var ED_FLAG = 128;
+var CborError = class extends Error {
+  constructor(msg) {
+    super(msg);
+    this.name = "CborError";
+    this.code = "CKXK_CBOR_INVALID";
+  }
+};
+function readUint(buf, off, n) {
+  let v = 0;
+  for (let i = 0; i < n; i++) v = v * 256 + buf[off + i];
+  return v;
+}
+function decodeCbor(buf, offset = 0) {
+  if (offset >= buf.length) throw new CborError("eof");
+  const b = buf[offset];
+  const major = b >> 5;
+  const ai = b & 31;
+  let off = offset + 1;
+  let len;
+  if (ai < 24) len = ai;
+  else if (ai === 24) {
+    len = readUint(buf, off, 1);
+    off += 1;
+  } else if (ai === 25) {
+    len = readUint(buf, off, 2);
+    off += 2;
+  } else if (ai === 26) {
+    len = readUint(buf, off, 4);
+    off += 4;
+  } else if (ai === 27) {
+    len = readUint(buf, off, 8);
+    off += 8;
+  } else throw new CborError(`unsupported additional info ${ai}`);
+  switch (major) {
+    case 0:
+      return { value: len, offset: off };
+    case 1:
+      return { value: -1 - len, offset: off };
+    case 2: {
+      if (off + len > buf.length) throw new CborError("bytes overrun");
+      return { value: buf.slice(off, off + len), offset: off + len };
+    }
+    case 3: {
+      if (off + len > buf.length) throw new CborError("text overrun");
+      return { value: new TextDecoder().decode(buf.slice(off, off + len)), offset: off + len };
+    }
+    case 4: {
+      const arr = [];
+      for (let i = 0; i < len; i++) {
+        const r = decodeCbor(buf, off);
+        arr.push(r.value);
+        off = r.offset;
+      }
+      return { value: arr, offset: off };
+    }
+    case 5: {
+      const map = /* @__PURE__ */ new Map();
+      for (let i = 0; i < len; i++) {
+        const k = decodeCbor(buf, off);
+        off = k.offset;
+        const v = decodeCbor(buf, off);
+        off = v.offset;
+        map.set(k.value, v.value);
+      }
+      return { value: map, offset: off };
+    }
+    case 7: {
+      if (len === 20) return { value: false, offset: off };
+      if (len === 21) return { value: true, offset: off };
+      if (len === 22) return { value: null, offset: off };
+      throw new CborError("unsupported simple value");
+    }
+    default:
+      throw new CborError(`unsupported major ${major}`);
+  }
+}
+function coseToRaw(cose) {
+  if (!(cose instanceof Map)) return { unsupported: "not-a-map" };
+  const kty = cose.get(1);
+  const alg = cose.get(3);
+  const crv = cose.get(-1);
+  const x = cose.get(-2);
+  const y = cose.get(-3);
+  if (kty === 1 && alg === -8 && crv === 6 && x instanceof Uint8Array && x.length === 32) {
+    return { alg: "Ed25519", raw: x, coseAlg: -8 };
+  }
+  if (kty === 2 && alg === -7 && crv === 1 && x instanceof Uint8Array && y instanceof Uint8Array && x.length === 32 && y.length === 32) {
+    const raw = new Uint8Array(65);
+    raw[0] = 4;
+    raw.set(x, 1);
+    raw.set(y, 33);
+    return { alg: "ES256", raw, coseAlg: -7 };
+  }
+  return { unsupported: `kty=${kty} alg=${alg} crv=${crv}` };
+}
+function parseAttestation(attestationObject) {
+  const buf = attestationObject instanceof Uint8Array ? attestationObject : new Uint8Array(attestationObject);
+  let att;
+  try {
+    att = decodeCbor(buf).value;
+  } catch (e) {
+    return { unsupported: `cbor:${e.message}` };
+  }
+  if (!(att instanceof Map)) return { unsupported: "not-a-map" };
+  const authData = att.get("authData");
+  if (!(authData instanceof Uint8Array)) return { unsupported: "no-authData" };
+  return parseAuthData(authData);
+}
+function parseAuthData(authData) {
+  if (!(authData instanceof Uint8Array) || authData.length < 37) return { unsupported: "too-short" };
+  const rpIdHash = authData.slice(0, 32);
+  const flags = authData[32];
+  const signCount = readUint(authData, 33, 4);
+  const out = { rpIdHash, flags, signCount, uv: (flags & UV_FLAG) !== 0 };
+  if ((flags & AT_FLAG) === 0) return out;
+  let off = 37 + 16;
+  if (off + 2 > authData.length) return { unsupported: "truncated-aaguid" };
+  const credIdLen = readUint(authData, off, 2);
+  off += 2;
+  if (off + credIdLen > authData.length) return { unsupported: "truncated-credId" };
+  out.credId = authData.slice(off, off + credIdLen);
+  off += credIdLen;
+  if (off >= authData.length) return { unsupported: "no-public-key" };
+  let cose;
+  try {
+    const r = decodeCbor(authData, off);
+    cose = r.value;
+  } catch (e) {
+    return { unsupported: `cose-cbor:${e.message}` };
+  }
+  const key = coseToRaw(cose);
+  if (key.unsupported) return { unsupported: `cose:${key.unsupported}` };
+  return { ...out, alg: key.alg, raw: key.raw, coseAlg: key.coseAlg };
+}
+var b64u = (b) => {
+  let s = "";
+  const bytes = b instanceof Uint8Array ? b : new Uint8Array(b);
+  for (const x of bytes) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+var unb64u = (s) => {
+  const t = String(s).replace(/-/g, "+").replace(/_/g, "/");
+  const pad = t.length % 4 ? "=".repeat(4 - t.length % 4) : "";
+  const bin = atob(t + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+var sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+var concat = (...arrs) => {
+  const total = arrs.reduce((n, a) => n + a.length, 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const a of arrs) {
+    out.set(a, o);
+    o += a.length;
+  }
+  return out;
+};
+function derToRaw(der, size = 32) {
+  if (!(der instanceof Uint8Array) || der[0] !== 48) throw new CborError("not-a-der-sequence");
+  let off = 2;
+  if (der[1] & 128) off = 2 + (der[1] & 127);
+  const readInt = () => {
+    if (der[off] !== 2) throw new CborError("expected-INTEGER");
+    const len = der[off + 1];
+    let start = off + 2;
+    let v = der.slice(start, start + len);
+    off = start + len;
+    while (v.length > size && v[0] === 0) v = v.slice(1);
+    if (v.length > size) throw new CborError("integer-too-long");
+    const out = new Uint8Array(size);
+    out.set(v, size - v.length);
+    return out;
+  };
+  const r = readInt();
+  const s = readInt();
+  return concat(r, s);
+}
+async function importUvKey(alg, raw) {
+  if (alg === "Ed25519") {
+    return crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]);
+  }
+  if (alg === "ES256") {
+    return crypto.subtle.importKey("raw", raw, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  }
+  throw new CborError(`unsupported alg ${alg}`);
+}
+async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, origin, uvPubFingerprint }) {
+  if (!uvPub || !uvAlg) return { ok: false, code: "CKXK_UV_NOT_REGISTERED" };
+  if (!proof?.authData || !proof?.clientDataJSON || !proof?.signature) return { ok: false, code: "CKXK_UV_PROOF_MALFORMED" };
+  if (!rpId || !challenge || !origin) return { ok: false, code: "CKXK_UV_CONTEXT_MISSING" };
+  let authData, clientDataJSON, signature, uvRaw;
+  try {
+    authData = unb64u(proof.authData);
+    clientDataJSON = unb64u(proof.clientDataJSON);
+    signature = unb64u(proof.signature);
+    uvRaw = unb64u(uvPub);
+  } catch {
+    return { ok: false, code: "CKXK_UV_PROOF_MALFORMED" };
+  }
+  if (uvPubFingerprint && await publicKeyFingerprintLocal(uvRaw) !== uvPubFingerprint) {
+    return { ok: false, code: "CKXK_UV_KEY_SUBSTITUTED" };
+  }
+  const wantRp = await sha256(new TextEncoder().encode(rpId));
+  if (authData.length < 37 || authData.slice(0, 32).some((b, i) => b !== wantRp[i])) {
+    return { ok: false, code: "CKXK_UV_RP_MISMATCH" };
+  }
+  const flags = authData[32];
+  if ((flags & UV_FLAG) === 0) return { ok: false, code: "CKXK_UV_NOT_PRESENT" };
+  let cd;
+  try {
+    cd = JSON.parse(new TextDecoder().decode(clientDataJSON));
+  } catch {
+    return { ok: false, code: "CKXK_UV_PROOF_MALFORMED" };
+  }
+  if (cd.type !== "webauthn.get") return { ok: false, code: "CKXK_UV_BAD_TYPE" };
+  if (cd.challenge !== challenge) return { ok: false, code: "CKXK_UV_CHALLENGE_MISMATCH" };
+  if (cd.origin !== origin) return { ok: false, code: "CKXK_UV_ORIGIN_MISMATCH" };
+  const cdHash = await sha256(clientDataJSON);
+  const signed = concat(authData, cdHash);
+  try {
+    const key = await importUvKey(uvAlg, uvRaw);
+    let ok;
+    if (uvAlg === "ES256") {
+      let rawSig;
+      try {
+        rawSig = derToRaw(signature, 32);
+      } catch {
+        return { ok: false, code: "CKXK_UV_BAD_SIGNATURE" };
+      }
+      ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, rawSig, signed);
+    } else {
+      ok = await crypto.subtle.verify({ name: "Ed25519" }, key, signature, signed);
+    }
+    if (!ok) return { ok: false, code: "CKXK_UV_BAD_SIGNATURE" };
+  } catch (e) {
+    return { ok: false, code: "CKXK_UV_VERIFY_FAILED", detail: String(e?.message || e) };
+  }
+  return { ok: true, uv: true, signCount: readUint(authData, 33, 4) };
+}
+async function publicKeyFingerprintLocal(rawPub) {
+  const bytes = rawPub instanceof Uint8Array ? rawPub : unb64u(rawPub);
+  const digest = await sha256(bytes);
+  const B322 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0, value = 0, out = "";
+  for (const b of digest.slice(0, 8)) {
+    value = value << 8 | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += B322[value >>> bits - 5 & 31];
+      bits -= 5;
+    }
+  }
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+function packUvProof(assertion) {
+  const authData = assertion?.response?.authenticatorData;
+  const clientDataJSON = assertion?.response?.clientDataJSON;
+  const signature = assertion?.response?.signature;
+  if (!authData || !clientDataJSON || !signature) return null;
+  return {
+    authData: b64u(new Uint8Array(authData)),
+    clientDataJSON: b64u(new Uint8Array(clientDataJSON)),
+    signature: b64u(new Uint8Array(signature))
+  };
+}
+
 // src/index.js
 var PROTO_VER = 4;
 var MAGIC = "CKXK1";
@@ -31,7 +303,7 @@ function fU64(n) {
   new DataView(b.buffer).setBigUint64(0, big, false);
   return f(b);
 }
-function concat(parts) {
+function concat2(parts) {
   const total = parts.reduce((n, p) => n + p.length, 0);
   const out = new Uint8Array(total);
   let off = 0;
@@ -47,7 +319,7 @@ function buildM({ kind, rpId, origin, credId, challenge, generation }) {
   assertOrigin(origin, rpId);
   assertBytes(credId, 16, "CKXK_BAD_CREDID");
   assertBytes(challenge, 32, "CKXK_BAD_CHALLENGE");
-  return concat([
+  return concat2([
     enc.encode(MAGIC),
     new Uint8Array([0]),
     new Uint8Array([PROTO_VER]),
@@ -102,7 +374,7 @@ function buildEnvelope({ kind, origin, challenge, sid }) {
   if (!(sidBytes instanceof Uint8Array)) throw new CkxkError("CKXK_BAD_SID");
   if (kind === KIND.enroll && sidBytes.length !== 32) throw new CkxkError("CKXK_BAD_SID");
   if (kind !== KIND.enroll && sidBytes.length !== 0) throw new CkxkError("CKXK_BAD_SID");
-  return concat([
+  return concat2([
     enc.encode(ENVELOPE_MAGIC),
     new Uint8Array([0]),
     new Uint8Array([PROTO_VER]),
@@ -261,20 +533,30 @@ var src_default = {
   CkxkError
 };
 export {
+  AT_FLAG,
+  CborError,
   CkxkError,
+  ED_FLAG,
   ENVELOPE_MAGIC,
   KIND,
   MAGIC,
   PROTO_VER,
+  UV_FLAG,
   assertOrigin,
   base32,
   buildEnvelope,
   buildM,
+  coseToRaw,
   src_default as default,
+  derToRaw,
   importPrivateKeyPkcs8,
   importPublicKey,
+  packUvProof,
+  parseAttestation,
+  parseAuthData,
   parseM,
   publicKeyFingerprint,
+  publicKeyFingerprintLocal,
   signEnrollment,
   signEnvelope,
   signLogin,
@@ -283,5 +565,6 @@ export {
   verifyAssertion,
   verifyEnrollment,
   verifyEnvelope,
-  verifyM
+  verifyM,
+  verifyUvProof
 };

@@ -50,7 +50,7 @@ That is the whole integration surface: **3 endpoints + 1 button + 1 table**. Eve
 
 ```bash
 cd sample/ckxk-coexist
-node test.mjs      # 19 passed (protocol contract, in-memory)
+node test.mjs      # 28 passed (protocol contract + presence proof, in-memory)
 node server.mjs    # https://localhost:8787 (self-signed; accept once)
 ```
 
@@ -72,6 +72,26 @@ node server.mjs    # https://localhost:8787 (self-signed; accept once)
 **Rollback**: delete the 3 endpoints and the button. Your primary login was never modified.
 
 ---
+
+## Optional but recommended: make "a human was present" server-verifiable
+
+By default UV is a client-side gate (the keyer verifies the UV bit, then throws the assertion away). Since v1.6.93 there is
+a second path:
+
+1. **At pairing**: pass the browser's `attestationObject` to `bind(userId, { pub, credId, attestation })` — the sample parses
+   the platform authenticator's public key and stores it on the credential (`uvPub` / `uvAlg` / `uvFp`).
+2. **At every login**: the client adds `uvProof = {authData, clientDataJSON, signature}` (signature covers `authData ‖ SHA-256(clientDataJSON)`).
+3. **Server-side**: `verify({ ..., uvProof })` checks five things with the registered key — rpIdHash / UV bit / challenge /
+   origin / signature. Failure is `CKXK_UV_REQUIRED` (detailed reason only in your logs).
+
+```js
+const c = rp.challenge(userId, { requireUv: true });   // demand it
+const v = rp.verify({ sid, credId, sig, uvProof });    // missing or wrong → refused
+```
+
+**What it still cannot prove**: that "a human body is in front of the screen". No platform can prove that — they verify the
+same UV bit the authenticator reports. It upgrades "the client says it verified" to "the server can verify". See
+`docs/PRESENCE-PROOF.md`.
 
 ## Three things you must get right
 

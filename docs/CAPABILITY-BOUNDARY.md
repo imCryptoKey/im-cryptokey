@@ -28,8 +28,8 @@ It is **not** a replacement for a browser-native credential; the two solve diffe
 | Self-hostable keyer | ✅ | single-file `ckxk-keyer.html` (runs from `file://`) + `packages/ckxk` reference + `docs/BUILD-A-CLIENT.md` |
 | Auditable | ✅ | 5 handlers / 8 routes / 1–2 tables, all in your repo and your database |
 | Hardware anchoring (USBKey) | ✅ product form | non-exportable + removal invalidates + strict matching |
+| **Server-verifiable presence proof** | ✅ **new in v1.6.93** | the platform authenticator's public key is registered at pairing time (`uvPub`); every login carries an assertion over *this* challenge, and the RP verifies UV bit + rpIdHash + challenge + origin + signature **server-side**. See `PRESENCE-PROOF.md` |
 | **Browser-enforced origin** | ❌ structurally impossible | see §3.1 |
-| **Server-verifiable presence proof** | ❌ structurally impossible | see §3.2 |
 
 ---
 
@@ -66,11 +66,33 @@ One container, three protection modes, migratable at any time (migration = unloc
   The only remaining attack is **relaying a genuine payload**: the user scans the real code and hands back the assertion. In that case the user sees the **real origin** (large domain text + stable colour fingerprint + a system prompt for every signature), so the defence is "check the domain + check the fingerprint".
 - **Conclusion**: we do not claim browser enforcement. What we do claim is "forged payloads are impossible + relaying requires the user's active cooperation + every signature has a presence gate". That is stronger than a 6-digit code (domain, fingerprint, one-shot challenge) and weaker than browser enforcement — that is a positioning statement, not marketing.
 
-### 3.2 Can presence be verified by the server
+### 3.2 Can presence be verified by the server (yes, since v1.6.93)
 
-- The signature on a UV assertion can only be verified by the platform authenticator (the public key lives in the device keychain). The **server does not have it**.
-- We provide "client-side gate + one-shot binding + audit record". We do **not** provide "server-verifiable presence".
-- Any "generic client + server challenge" design cannot have this. We write it down instead of faking it with a step-up counter.
+**Our earlier statement here was wrong.** We used to write "the signature on a UV assertion can only be verified by the
+platform authenticator; the server does not have that public key". In fact the public key is inside the
+`attestationObject` the authenticator returns at registration — **register it with the RP and the server has it**.
+
+How it works now (`src/uvproof.js`, zero dependencies, runs in browsers / Node / Workers):
+
+1. **At pairing**: the keyer parses `attestationObject` → `credentialPublicKey` (COSE) → sends `uvPub` / `uvAlg`;
+   the RP stores it on the credential record (ES256 or Ed25519).
+2. **At every login**: the keyer asks the platform authenticator for one assertion over **this challenge** and returns
+   `uvProof = {authData, clientDataJSON, signature}`.
+3. **Server-side**, five checks, all mandatory:
+   `authData[0..32]==SHA-256(rpId)`, `authData[32]&0x04`, `clientDataJSON.challenge==thisChallenge`,
+   `clientDataJSON.origin==allowedOrigin`, and the signature over `authData ‖ SHA-256(clientDataJSON)`
+   verified with the **public key registered at pairing**.
+4. **No silent downgrade**: a credential with a registered platform key must carry the proof; if it cannot, the login is
+   refused (`CKXK_UV_REQUIRED`, detailed reason only in logs).
+
+**What is still impossible (honest boundary)**: proving "the person in front of the screen is a human body".
+No platform proves that either — they also verify the UV bit the authenticator reports. Do not market this as a
+stronger-than-everyone presence proof; it upgrades "client self-report" to "server-verifiable".
+
+**Why it is not inside the signed bytes `M`**: `uvProof` is bound to this one-shot challenge and is checked in the same
+step that consumes the challenge, so it cannot be replayed across challenges and cannot be swapped to another key (the
+public key was registered at pairing). No change to `M`'s byte layout is needed, so frozen vectors and shipped clients
+stay valid.
 
 ### 3.3 Availability and dependencies
 
@@ -174,9 +196,10 @@ time: portability → passphrase tier, hardware binding → platform tier, both 
    signature) + relaying requires the user's active cooperation (real origin in large text + colour fingerprint + a presence
    gate on every signature). Any "generic client + server challenge" design cannot get browser-level enforcement; we write
    that down instead of routing around it.
-2. **We cannot provide a server-verifiable presence proof** (structural). The UV assertion's signature can only be verified
-   by the platform authenticator; the server does not have that public key. We provide "client gate + one-shot binding +
-   audit record", not a pretence of something stronger.
+2. **Server-verifiable presence was a real gap, and we closed it in v1.6.93.** The old sentence ("the server cannot have
+   that public key") was wrong: the key is in the attestation the authenticator returns, so we register it at pairing and
+   verify every login's assertion server-side. What remains impossible is proving "a human body is in front of the screen" —
+   no platform proves that either.
 3. **We do not do brand comparisons**, and we do not prove ourselves by disparaging others. Every claim above can be
    re-run with the commands in `SECURITY-FACTS.md`.
 

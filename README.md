@@ -37,6 +37,8 @@ Then read, in this order — each page is written so you can check it, not so yo
 
 | Page | Answers |
 | --- | --- |
+| [`docs/PRESENCE-PROOF.md`](docs/PRESENCE-PROOF.md) | **v1.6.93**: the server can verify a human was present. Public key registered at pairing, assertion verified server-side over *this* challenge. 23 re-runnable assertions |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Corrections with the reporter credited: what was wrong, who was affected, how it cannot drift back |
 | [`docs/SECURITY-FACTS.md`](docs/SECURITY-FACTS.md) | One row per security claim: mechanism, where in code, how *you* verify it, and what we do **not** claim. Machine-readable twin: [`docs/security-facts.json`](docs/security-facts.json) |
 | [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) | Adversary tiers (malicious page, MITM, malicious extension, unlocked device, storage read, RP key) — blocked / partial / not blocked, with residual risk spelled out |
 | [`docs/INTEGRATION-COST.md`](docs/INTEGRATION-COST.md) | What you must build vs. what we already ship, per handler, plus which parts of a migration are your own debt regardless of vendor |
@@ -68,7 +70,8 @@ docs/SECURITY-FACTS.md  security claims ledger: mechanism / code / reproduce / l
 docs/security-facts.json machine-readable ledger (schema ckxk-security-facts/1)
 docs/THREAT-MODEL.md  adversary tiers and residual risk
 docs/INTEGRATION-COST.md what you build vs. what we ship, and whose debt migration is
-docs/CAPABILITY-BOUNDARY.md  capability matrix + the two structural boundaries (browser-enforced origin / server-verifiable presence)
+docs/CAPABILITY-BOUNDARY.md  capability matrix + the one remaining structural boundary (browser-enforced origin)
+docs/PRESENCE-PROOF.md  server-verifiable presence proof: what the RP can verify, the five checks, what is still impossible
 docs/COEXIST.md  coexistence in under a day: 3 endpoints + 1 button + 1 table
 docs/RECOVERY-AND-DEVICES.md recovery codes, device list, revoke, rotation sequences
 tools/verify-vectors.mjs  re-sign + verify published vectors; --negative for the reject cases

@@ -48,7 +48,7 @@ async function bind(userId, { pub, credId }) {
 
 ```bash
 cd sample/ckxk-coexist
-node test.mjs            # 19 passed（协议契约，纯内存）
+node test.mjs            # 28 passed（协议契约 + 在场证明，纯内存）
 node server.mjs          # https://localhost:8787（自签证书，浏览器接受一次）
 ```
 
@@ -68,6 +68,26 @@ node server.mjs          # https://localhost:8787（自签证书，浏览器接�
 
 **回归影响为零**：两条通路各自发挑战、各自验签、各自发会话；任一条挂了另一条照常。
 **回滚**：删掉 3 个端点 + 按钮即可，主登录从未被修改。
+
+---
+
+## 可选但建议：让「人在场」变成服务端可验证的事实
+
+默认形态下 UV 只是客户端门闩（keyer 验完 UV 位就把断言丢了）。v1.6.93 起有第二条路：
+
+1. **配对时** `bind(userId, { pub, credId, attestation })` —— 传浏览器给的 `attestationObject`，
+   本示例解析出平台认证器公钥并随凭据落库（`uvPub`/`uvAlg`/`uvFp`）。
+2. **每次登录** 客户端在载荷里带 `uvProof = {authData, clientDataJSON, signature}`（签名覆盖 `authData‖SHA-256(clientDataJSON)`）。
+3. **服务端** `verify({ ..., uvProof })` 用登记的公钥验五项：rpIdHash / UV 位 / 挑战 / origin / 签名。
+   验不过就是 `CKXK_UV_REQUIRED`（细分原因只进日志）。
+
+```js
+const c = rp.challenge(userId, { requireUv: true });   // 明确要求
+const v = rp.verify({ sid, credId, sig, uvProof });    // 没证明 / 证明不对 → 拒
+```
+
+**它不能证明什么**：证明不了「屏幕前是一具人类肉身」—— 任何平台都证明不了，它们验的也是认证器自报的 UV 位。
+它把「客户端说它验过了」升级成「服务端能验」，仅此而已。详见 `https://cryptokey.im/ckx/key/presence-proof.md`。
 
 ---
 
@@ -97,5 +117,6 @@ node migrate.mjs users.json --sql --out report.json --csv invites.csv
 
 - 能力矩阵与结构性边界：`https://cryptokey.im/ckx/key/capabilities.md`
 - 三档锚定（不可导出）：`https://cryptokey.im/ckx/key/platform-anchoring.md`
+- 服务端可验证的在场证明：`https://cryptokey.im/ckx/key/presence-proof.md`
 - 安全主张 → 机制 → 怎么验：`https://cryptokey.im/ckx/key/security.md`
 - 完整 RP 参考实现（注册 / 登录 / 换钥 / 撤销）：`../ckxk-rp-min/`

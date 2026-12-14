@@ -323,3 +323,23 @@ export default {
   verifyAssertion, verifyEnrollment,
   base32, publicKeyFingerprint, CkxkError,
 };
+
+/* ------------------------------------------------------------------ A-1：服务端可验证的在场证明
+ *
+ * 让 RP 能**在服务端**判定「这次 step-up 由配对时登记的那台平台认证器签出、绑定本次挑战、
+ * 且 UV 位置位」。这是 v1.6.93 对「服务端可验证在场证明 = 结构性做不到」的正面回答：
+ * 做不到的是「证明那是一具人类肉身」，任何平台也做不到（它们验的也是认证器自报的 UV 位）。
+ */
+export {
+  verifyUvProof,
+  parseAuthData,
+  parseAttestation,
+  coseToRaw,
+  packUvProof,
+  publicKeyFingerprintLocal,
+  derToRaw,
+  UV_FLAG,
+  AT_FLAG,
+  ED_FLAG,
+  CborError,
+} from './uvproof.js';

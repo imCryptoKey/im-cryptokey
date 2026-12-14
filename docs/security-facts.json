@@ -272,7 +272,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.6.92",
+    "product": "1.6.93",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"
@@ -285,5 +285,12 @@
     "negativeVectors": "https://cryptokey.im/ckx/key/vectors/ckxk-v1-negative.json",
     "verifier": "https://cryptokey.im/ckx/key/tools/verify-ckx-vectors.mjs"
   },
-  "versionsNote": "product = package.json version（构建时注入 dist；源文件由 the implementation 断言同源）；protocol = 线格式 0x04；protoDoc = 协议文档版本；keyerArtifact = 单文件产物格式版本"
+  "versionsNote": "product = package.json version（构建时注入 dist；源文件由 the implementation 断言同源）；protocol = 线格式 0x04；protoDoc = 协议文档版本；keyerArtifact = 单文件产物格式版本",
+  "counts": {
+    "positive": 7,
+    "negative": 14,
+    "coverage": 1,
+    "total": 22
+  },
+  "countsNote": "由 the implementation 对拍实测（verify-ckx-vectors.mjs --json）；文档里的任何「N passed」都必须落在这里允许的集合内"
 }

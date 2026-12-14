@@ -19,6 +19,8 @@ import { randomBytes } from 'node:crypto';
 import {
   buildM, signEnvelope, verifyAssertion, importPrivateKeyPkcs8, KIND,
 } from '../../src/index.js';
+/* A-1：让「在场证明」服务端可验（配对时登记平台公钥 → 每次 step-up 验签） */
+import { verifyUvProof, parseAttestation, publicKeyFingerprintLocal } from '../../src/uvproof.js';
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const unb64u = (s) => Buffer.from(String(s || ''), 'base64url');
@@ -44,7 +46,7 @@ export function createCoexist({ rpId, origin, rpPrivateKey, log = () => {} }) {
   const sign = (fields) => signEnvelope(rpPrivateKey, fields);
 
   /* ① 出挑战：载荷由 RP 私钥签名（`envSig`）—— 这是「伪造载荷不可能」的全部来源 */
-  async function challenge(userId, { credId } = {}) {
+  async function challenge(userId, { credId, requireUv = false } = {}) {
     // 默认拿最近绑的那把；指定 credId 时必须是**这个用户**的 active 钥（授权只看成员表）
     const cred = credId ? creds.get(String(credId)) : activeOf(userId).at(-1);
     if (!cred || cred.status !== 'active' || cred.userId !== userId) return { ok: false, code: 'CKXK_CRED_UNKNOWN' };
@@ -52,21 +54,22 @@ export function createCoexist({ rpId, origin, rpPrivateKey, log = () => {} }) {
     const chal = randomBytes(32);
     const { signature: envSig } = await sign({ kind: KIND.login, origin, challenge: chal, sid: new Uint8Array(0) });
     const m = buildM({ kind: KIND.login, rpId, origin, credId: unb64u(cred.credId), challenge: chal, generation: cred.generation });
-    challenges.set(b64u(sid), { userId, credId: cred.credId, challenge: chal, m, createdAt: Date.now(), used: false });
+    challenges.set(b64u(sid), { userId, credId: cred.credId, challenge: chal, m, requireUv, createdAt: Date.now(), used: false });
     return {
       ok: true,
       payload: {
         ckxk: 'login', v: 4, rpId, origin, algs: ['ed25519'],
+        caps: requireUv ? ['uv-proof-required'] : ['uv-proof'],
         sid: b64u(sid), challenge: b64u(chal), envSig: b64u(envSig),
       },
     };
   }
 
   /* ② 验回执：**先占位再验** —— 验签失败也把这张挑战作废，不给第二次机会 */
-  async function verify({ sid, credId, sig }) {
+  async function verify({ sid, credId, sig, uvProof }) {
     const rec = challenges.get(String(sid || ''));
     if (!rec || rec.used) return { ok: false, code: 'CKXK_INVALID_CHALLENGE' };
-    rec.used = true;
+    rec.used = true; // 先占位：失败也作废（挑战一次性，防「试到对为止」）
     if (Date.now() - rec.createdAt > CHAL_TTL_MS) return { ok: false, code: 'CKXK_INVALID_CHALLENGE' };
     const cred = creds.get(rec.credId);
     // 对外只有 `CKXK_ASSERTION_INVALID` 一个码（不区分「没登记 / 已撤销」——否则就是账号枚举口）
@@ -76,11 +79,25 @@ export function createCoexist({ rpId, origin, rpPrivateKey, log = () => {} }) {
       challenge: rec.challenge, generation: cred.generation, signature: unb64u(sig), expectKind: KIND.login,
     });
     if (!r.ok) { log(r.code || 'signature_invalid'); return { ok: false, code: 'CKXK_ASSERTION_INVALID' }; }
-    return { ok: true, userId: rec.userId };
+
+    /* A-1：**服务端**验在场证明。cred.uvPub 是配对时登记的平台认证器公钥；
+       证不出来 = 拒（这不是「客户端说它验过了」）。 */
+    if (cred.uvPub) {
+      const uv = await verifyUvProof({
+        uvPub: cred.uvPub, uvAlg: cred.uvAlg, uvPubFingerprint: cred.uvFp,
+        proof: uvProof, rpId, challenge: b64u(rec.challenge), origin,
+      });
+      if (!uv.ok) { log(`uv:${uv.code}`); return { ok: false, code: 'CKXK_UV_REQUIRED', reason: uv.code }; }
+    } else if (rec.requireUv) {
+      log('uv:not_registered');
+      return { ok: false, code: 'CKXK_UV_REQUIRED', reason: 'CKXK_UV_NOT_REGISTERED' };
+    }
+
+    return { ok: true, userId: rec.userId, uv: Boolean(cred.uvPub) };
   }
 
   /* ③ 绑第二把钥匙：**只在用户已登录时**调用（enroll 载荷同样要 envSig） */
-  async function bind(userId, { pub, credId }) {
+  async function bind(userId, { pub, credId, uvPub, uvAlg, attestation }) {
     // 载荷字段一律 b64u 字符串（与线上同口径）；Uint8Array 入参也兼容
     const cid = typeof credId === 'string' ? credId : b64u(credId);
     if (creds.has(cid)) return { ok: false, code: 'CKXK_CRED_EXISTS' };
@@ -88,8 +105,26 @@ export function createCoexist({ rpId, origin, rpPrivateKey, log = () => {} }) {
     const sid = randomBytes(32);
     const nonce = randomBytes(32);
     const { signature: envSig } = await sign({ kind: KIND.enroll, origin, challenge: nonce, sid });
-    challenges.set(b64u(sid), { userId, nonce, pub: String(pub), credId: cid, kind: 'enroll', createdAt: Date.now(), used: false });
-    return { ok: true, payload: { ckxk: 'enroll', v: 4, rpId, origin, sid: b64u(sid), nonce: b64u(nonce), envSig: b64u(envSig) } };
+    /* 平台公钥登记：可以直接给 uvPub+uvAlg，也可以给 attestationObject（我们解析 COSE）。
+       两者都给时以 attestation 为准（它才是浏览器真正交出来的字节）。 */
+    let regPub = uvPub, regAlg = uvAlg;
+    if (attestation) {
+      const parsed = parseAttestation(unb64u(attestation));
+      if (parsed.unsupported) return { ok: false, code: 'CKXK_UV_UNSUPPORTED', reason: parsed.unsupported };
+      regPub = b64u(parsed.raw); regAlg = parsed.alg;
+    }
+    const uvFp = regPub ? await publicKeyFingerprintLocal(regPub) : undefined;
+    challenges.set(b64u(sid), {
+      userId, nonce, pub: String(pub), credId: cid, kind: 'enroll',
+      uvPub: regPub, uvAlg: regAlg, uvFp,
+      createdAt: Date.now(), used: false,
+    });
+    return {
+      ok: true,
+      payload: { ckxk: 'enroll', v: 4, rpId, origin, sid: b64u(sid), nonce: b64u(nonce), envSig: b64u(envSig), caps: ['uv-proof'] },
+      /* 让调用方把指纹展示给用户核对（配对时的一次人工确认） */
+      uvFingerprint: uvFp,
+    };
   }
 
   /* ④ 提交绑定（客户端把 enroll 回执交回来；仍是一次性认领 + 验签） */
@@ -104,7 +139,11 @@ export function createCoexist({ rpId, origin, rpPrivateKey, log = () => {} }) {
     });
     if (!r.ok) { log(r.code || 'enroll_signature_invalid'); return { ok: false, code: 'CKXK_ASSERTION_INVALID' }; }
     const cid = typeof credId === 'string' ? credId : b64u(credId);
-    creds.set(cid, { credId: cid, userId: rec.userId, pub: String(pub), generation: 1, status: 'active' });
+    creds.set(cid, {
+      credId: cid, userId: rec.userId, pub: String(pub), generation: 1, status: 'active',
+      /* A-1：这把钥归属的平台认证器公钥 —— 之后每次 step-up 都在服务端验它 */
+      uvPub: rec.uvPub, uvAlg: rec.uvAlg, uvFp: rec.uvFp,
+    });
     return { ok: true, credId: cid, activeCount: activeOf(rec.userId).length };
   }
 

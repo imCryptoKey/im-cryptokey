@@ -23,6 +23,8 @@ If any older document says "Keyer", read it as im-CryptoKey.
 - Threat model (adversary tiers + residual risk): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/THREAT-MODEL.md
 - Integration cost (build vs. ship, and whose debt migration is): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/INTEGRATION-COST.md
 - Capability boundary (what we cannot do, stated up front): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/CAPABILITY-BOUNDARY.md
+- Server-verifiable presence proof (v1.6.93, re-runnable): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/PRESENCE-PROOF.md
+- Corrections log (who found what, what was wrong, who was affected): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/CHANGELOG.md
 - Coexistence in under a day: https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/COEXIST.md
 - Three anchoring tiers (non-exportable platform key): https://cryptokey.im/ckx/key/platform-anchoring.md
 - Recovery and devices (codes, device list, rotation): https://github.com/imCryptoKey/im-cryptokey/blob/main/docs/RECOVERY-AND-DEVICES.md
