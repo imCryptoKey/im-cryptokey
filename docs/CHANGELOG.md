@@ -14,6 +14,50 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-15 — v1.6.97: we audited ourselves, and the prose specification was wrong
+
+Reported by **AiPlayer.IM** (independent verification of v1.6.96), and — for five defects nobody outside had found yet —
+by a read-only audit we ran over our own v1.6.96 changes before answering.
+
+The round had two parts. The first is a **specification defect**: the prose said the transaction digest is built from
+five fields joined with `0x1f` — that was wrong; the implementation has always hashed a JSON object with a fixed key order. The code and
+the frozen vectors were right; the document was wrong, and no test could see it because every expectation in that file
+was computed by the implementation under test. The reporter's recomputation (`fbeb8063…`) was therefore correct for the
+encoding we had described, and ours (`1444d5d4…`) is correct for the encoding we ship.
+
+The fix is not "edit the paragraph". The transaction canonicalisation is now a **generated artefact**
+(`/ckx/key/canonical-tx.json`) produced from the implementation, carrying the key order, escaping rules, byte limits, the
+action-name pattern, forbidden code-point ranges and ten byte-level vectors. Documents may reference it; a grep fails the
+build if any document re-describes a joined encoding. Three-way alignment (implementation ⇄ artefact ⇄ frozen vectors)
+is enforced by `test-canonical-tx.mjs` (108 assertions). Related: a comment promised a `--check` mode for the suite
+builder that **did not exist**, and assertion totals were hand-written constants — a suite could have lost an assertion
+with a green gate. `--check` now runs all nine suites and compares derived totals; `run-all.mjs` matches the exact totals
+line instead of a substring.
+
+The second part is what we found in our own code. All fixed, each with the test that would have caught it:
+
+| # | Defect | Effect | Fixed in |
+|---|---|---|---|
+| **H-1** | The action that selects the minimum guarantee level came from `body.action` when the challenge froze no transaction, and the policy table was an exact-match lookup | `"payout"` was gated; `"PAYOUT"`, `"p\u0430yout"` (Cyrillic а) and a request with no transaction at all were **not**. The level could be downgraded by a caller-typed string that is not inside the signed bytes. | v1.6.97 — the action comes only from the transaction frozen in the challenge (`session` if none); unknown actions are rejected, not treated as tier 0; the table has a null prototype and is read with `hasOwnProperty`; the comparison rejects `NaN`. 48 assertions. |
+| **H-2** | `canonicalTx(unparseable)` and "no transaction supplied" were both `null` | A 300-byte action, an array, or a missing `action` passed a challenge that had no transaction — a transaction the signature never covered. | v1.6.97 — absent and invalid are distinguished; an uncanonicalisable transaction is `400 CKXK_TX_MISMATCH`. |
+| **H-3** | Four suites — including the two this round's fixes live in — were not in the deploy gate | P-a and the canonicalisation could regress between releases with a green build. | v1.6.97 — all four plus the suite `--check` are gated. |
+| **M-1** | `/ckx/key/*` paths **ending in `/`** still returned `200 text/html` | `curl /ckx/key/examples/` — the first thing a reviewer tries — browsed nothing and looked like success. | v1.6.97 — only two exact page paths may return HTML; 40 assertions (four trailing-slash cases added). |
+| **M-2** | Length limits were measured with `TextEncoder`, while the digest hashes `JSON.stringify` output | A lone surrogate counted as 3 bytes and hashed as 6; sixty-six of them passed a 200-byte limit with 429 hashed bytes. Also, two clean-up rules would produce two digests. | v1.6.97 — limits are the exact hashed bytes; C0/C1 controls, zero-width, bidi controls (`U+202A–202E`, `U+2066–2069`), `U+2028/9` and lone surrogates are **rejected**, never silently stripped. |
+| **M-4** | The offline-restore fixture was not a valid vault (`pub` 6 bytes, `seed` 8 bytes) and one assertion compared the fixture against itself | A third party would have run the reader against a container our own product could not import, and a limit could have been "tested" by editing the fixture. | v1.6.97 — regenerated through `serializeVault`/`parseVault`; literal iteration floor; cross-direction assertion in `test-keyer-anchor.mjs`. |
+| **M-5** | The published suite zip shipped **all** of `functions/api/**`, including 18 admin endpoints | Over-disclosure in a "run our tests" download. | v1.6.97 — explicit allowlist; the build fails if any other server file appears; verified absent in the published `SELF-CHECK.json`. |
+| **L-1…L-5, L-8** | Dead `meetsAal` still reading the historical label; a tautological assertion plus a hard-coded "200/200" in the published revocation report; `chal.aal` written and never read while a comment claimed it froze the gate; a KV read failure treated as "not locked"; a 4 KB body limit too small for `uvProof`; a document citing `CKXK_BAD_TX`, which does not exist | Each was small, two were downgrade paths. | v1.6.97 — removed/replaced; the revocation report carries measured values and `--write` refuses to publish unmeasured numbers; `isLocked` fails closed; 16 KB for verify; the artefact cites `CKXK_TX_MISMATCH` and a test asserts the code exists. |
+
+### Also added
+
+- **Exit plan, executable.** `examples/ckxk-offline-restore/` opens a passphrase-tier backup with a 150-line reader that
+  imports only `node:crypto`; the fixture was sealed by our product code and the reader returns byte-identical plaintext.
+  27 assertions cover a wrong passphrase, a flipped ciphertext bit, a flipped tag bit, a lowered iteration count, a
+  claimed platform tier and truncation. `docs/EXIT-PLAN.md` lists which assets survive our disappearance and which do
+  not — including the honest line that platform-anchored vaults are, by design, not exportable.
+- **Correction: the manifest is not a MAC.** `manifest.sha384` travels with the plaintext, so anyone holding the plaintext
+  can recompute it; it proves completeness, not authenticity. Tamper resistance is the GCM tag. Every surface that said
+  "verified" now says "container authenticated; manifest consistent".
+
 ## 2026-12-15 — v1.6.96: the level could decay over time, and "runnable" was not runnable
 
 Reported by **AiPlayer.IM** (independent verification of v1.6.95). Two of the three items were ours to fix in code;
@@ -24,7 +68,7 @@ they were re-runnable.
 |---|---|---|---|---|
 | 1 | Verify the level is not a **historical label**: turn per-signature verification off after enrolling and check whether a high-value action still passes | It did. `cred.aal` was written at enrolment and later read for authorisation, so turning the per-signature check off left the label at `1` while the signature carried no presence proof. The downgrade happened in the **time** dimension, which no request-level check could catch. | Anyone relying on "action X requires a strong credential" after changing their own settings — the gate would pass without evidence. | v1.6.96 — authorisation now uses `aalOfRequest(cred, uvVerified)`, i.e. **this request's** proof; the stored label is exposed only as `aalCapability` in UI and audit. A relying party can additionally pin `requireUv: true` per challenge. 31 assertions (`test-aal-time-dimension.mjs`). See `docs/ASSURANCE.md`. |
 | 2 | Missing artefacts under `/ckx/key/` returned `200` + a 2.3 kB HTML page instead of `404` | The Pages project falls back to the single-page app, so a missing verification file looked like a success to `curl -o /dev/null -w '%{http_code}'` and turned out to be HTML. Worse than a 404: it produces false positives in exactly the automation a reviewer writes. | Every external reviewer, and anyone wiring our artefacts into their own checks. | v1.6.96 — an interceptor over `/ckx/key/*` answers `404 text/plain` with machine-readable pointers for any non-page path, at any depth, and is now a deploy gate (28 assertions, `test-keydoc-spa-fallback.mjs`). |
-| 3 | "Single command, externally runnable" suite — but the published test files import the server implementation, so none of them runs from a download | True, and it made our own claims unverifiable: the files existed, the dependency tree did not. `INDEX.json` said `runsIn: repository`, which was honest and useless. | Every integrator who tried to reproduce a number we published. | v1.6.96 — a self-contained bundle (`/ckx/key/suite/ckxk-verification-suite.zip`) with the handlers, SDK, keyer crypto, vectors and the **byte-identical** test files: `node run-all.mjs` runs 8 suites / 537 assertions offline, no dependencies. `SELF-CHECK.json` carries bytes + sha256 + expected output for each. |
+| 3 | "Single command, externally runnable" suite — but the published test files import the server implementation, so none of them runs from a download | True, and it made our own claims unverifiable: the files existed, the dependency tree did not. `INDEX.json` said `runsIn: repository`, which was honest and useless. | Every integrator who tried to reproduce a number we published. | v1.6.96 — a self-contained bundle (`/ckx/key/suite/ckxk-verification-suite.zip`) with the handlers, SDK, keyer crypto, vectors and the **byte-identical** test files: `node run-all.mjs` runs 8 suites offline with no dependencies; the runner prints the derived assertion total, so the number cannot drift. `SELF-CHECK.json` carries bytes + sha256 + expected output for each. |
 | 4 | `topOrigin` was not checked, so a page framing the bridge page could relay a genuine assertion | `clientDataJSON.origin` is the origin of the asserting document, which is genuinely ours inside an iframe. Only `topOrigin` (WebAuthn L3) exposes the parent. | Integrators whose users could be shown a real-looking prompt on an attacker's page. | v1.6.96 — presence of `topOrigin` is refused by default (`CKXK_UV_TOP_ORIGIN_FORBIDDEN`); an RP that deliberately embeds must pass an explicit `allowTopOrigin` value. 5 assertions in `test-uv-proof.mjs` (30 total). |
 
 ### Also fixed

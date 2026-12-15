@@ -2,7 +2,7 @@
   "schema": "ckxk-security-facts/1",
   "updated": "2026-12-15",
   "protoVer": 4,
-  "product": "1.6.96",
+  "product": "1.6.97",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -430,7 +430,7 @@
       "command": "node the implementation",
       "lastVerified": "2026-12-15",
       "claim": "Revocation reaches in-flight challenges immediately within a region, and the cross-region window is measured and published rather than asserted: revoking any device bumps the account epoch (409 CKXK_STALE_EPOCH), every successful authentication bumps the credential authSeq (409 CKXK_STALE_AUTH_SEQ), and neither is cached in-process. Cross-region KV propagation is explicitly NOT claimed to be linearisable or to be a small number of seconds.",
-      "mechanism": "revoke.js increments acct.epoch when a member is removed. Challenges store epochAtIssue and authSeqAtIssue at issue time; verify.js re-reads the account record on every attempt (proven by a counting KV stub: at least two reads per verify, so there is no in-process cache) and compares both before issuing a session. The epoch check is what protects the still-active device when a different device is revoked, because the revoked credential's own status check would not fire. The published report https://cryptokey.im/ckx/key/revocation-window.json carries the measured physical bound: same-region logical window is 0 s; over the public internet PUT->GET shows p50 843 ms / p95 1433 ms / p99 2860 ms with 29 of 30 samples observing a stale read, i.e. a read right after a write is usually served from an edge that has not seen it yet.",
+      "mechanism": "revoke.js increments acct.epoch when a member is removed. Challenges store epochAtIssue and authSeqAtIssue at issue time; verify.js re-reads the account record on every attempt (proven by a counting KV stub: at least two reads per verify, so there is no in-process cache) and compares both before issuing a session. The epoch check is what protects the still-active device when a different device is revoked, because the revoked credential's own status check would not fire. The published report https://cryptokey.im/ckx/key/revocation-window.json carries the measured physical bound: same-region logical window is 0 s; over the public internet PUT->GET shows p50 820 ms / p95 1806 ms / p99 3841 ms with 29 of 30 samples observing a stale read, i.e. a read right after a write is usually served from an edge that has not seen it yet. DELETE was observed to become invisible after 23.8 s. The report separates putGetVisibility from deleteVisibility because they answer different questions; neither is a promise.",
       "code": [
         "public:src/revoke.js",
         "public:src/verify.js",
@@ -440,7 +440,21 @@
       "verify": {
         "cmd": "node the implementation",
         "expect": "9 passed, 0 failed — 200 rounds of mint-then-revoke-other-device with every in-flight challenge rejected, a separate 20-round epoch-only case, and the counting-KV proof that verify reads the account record every time. Add --live --write to re-measure the cross-region bound against production KV."
-      }
+      },
+      "status": "partial"
+    },
+    {
+      "id": "exit-without-us",
+      "codeRefs": [
+        "examples/ckxk-offline-restore/restore.mjs",
+        "examples/ckxk-offline-restore/test.mjs",
+        "the implementation"
+      ],
+      "command": "node examples/ckxk-offline-restore/test.mjs",
+      "lastVerified": "2026-12-15",
+      "claim": "An exported passphrase-tier backup can be opened without any of our code: a 150-line reader that imports only node:crypto decrypts the very container our product seals, verifies the manifest, and refuses a wrong passphrase, a single flipped bit, a downgraded KDF iteration count, and a platform-anchored container (by name, with an explanation). Portability and platform anchoring are a documented trade-off chosen per vault, not a lock-in.",
+      "mechanism": "SAFE v2 is a 37-byte header plus AES-256-GCM: PBKDF2-SHA256(passphrase, salt, iters) with iters in [600000, 2000000], 16-byte tag, plaintext JSON with a SHA-384 manifest over the item list. The published reader re-implements that from the spec using node:crypto and is asserted against a fixture sealed by the product code (byte-identical plaintext). SAFE v3 additionally derives the key from a platform-authenticator PRF output under a specific RP ID, which no third party (and no backup file) contains — that is why v3 is refused by name rather than opened.",
+      "status": "verified"
     }
   ],
   "notClaimed": [
@@ -459,7 +473,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.6.96",
+    "product": "1.6.97",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

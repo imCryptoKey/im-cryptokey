@@ -11,7 +11,7 @@ All of it runs offline with Node >= 20 and no dependencies:
 ```
 curl -O https://cryptokey.im/ckx/key/suite/ckxk-verification-suite.zip
 unzip ckxk-verification-suite.zip && cd ckxk-verification-suite
-node run-all.mjs          # 8 suites, 537 assertions
+node run-all.mjs          # 8 suites, see the totals printed by the runner
 ```
 
 Individual suites used below are inside that bundle as `tools/ckx/<name>.mjs`.
@@ -105,16 +105,26 @@ Changing `amount` changes `txDigest`, changes `challenge`, invalidates the signa
 
 ### 2.2 Canonicalisation (byte-level, refusals included)
 
+**The specification is a generated artefact, not prose**: <https://cryptokey.im/ckx/key/canonical-tx.json>
+(`schema: ckxk-canonical-tx/1`, produced from the implementation by `the implementation`).
+When prose and that file disagree, the file wins and the prose is a defect.
+
 ```
-fields   { action, resource, amount, note, nonce }                      fixed order
-wire     action \x1f resource \x1f amount \x1f note \x1f nonce           0x1f separators, no escaping
-limits   action 64 · resource 256 · amount 64 · nonce 64 · note 200      UTF-8 bytes
-reject   over-limit · control characters (not sanitised) · missing action · non-object · array · boolean
+serialization  JSON.stringify(object)     no whitespace, no indentation, UTF-8
+key order      action, resource, amount, nonce, note      (implementation constant TX_FIELDS)
+absent fields  omitted entirely (undefined / null / empty after trimming)
+limits         action 64 · resource 256 · amount 64 · nonce 64 · note 200    unit = UTF-8 bytes
+normalisation  trim; numbers are stringified; keys outside the list are dropped
+reject         never silently cleaned: over-limit, control characters U+0000–U+001F / U+007F, missing action,
+               non-object / array / boolean, value that is not string|number ⇒ canonicalTx() returns null
+digest         txDigest  = SHA-256(UTF-8 bytes of canonical)
+fold           challenge = SHA-256(sid ‖ txDigest)
 ```
 
-Ten byte-level vectors and their digests are published, computed by the reference implementation at test time rather
-than transcribed: `node the implementation` → 41 passed. Diff your implementation field by field; a
-mismatch can only come from field order, separators, or limits.
+Ten byte-level vectors with canonical bytes and digests are in that file, plus a worked `challenge` fold:
+`node the implementation` currently asserts 85 of them and fails if either the artefact or the frozen
+vectors drift away from the implementation (or if any document reverts to a separator-joined description). Diff your
+implementation field by field; a mismatch can only come from field order, serialisation form, or byte limits.
 
 Also asserted: key-order independence, boundary values accepted exactly at the limits, a transaction present only in
 the challenge rejected (`CKXK_TX_MISMATCH`), and a transaction stuffed into a request whose challenge has none rejected
@@ -148,12 +158,16 @@ Sampled against production KV over the public internet (30 samples):
 
 | Metric | Measured |
 | --- | --- |
-| PUT → GET p50 / p95 / p99 | 843 ms / 1433 ms / 2860 ms |
+| PUT → GET p50 / p95 / p99 | 820 ms / 1806 ms / 3841 ms |
 | read immediately after write saw a stale value | 29 / 30 |
+| DELETE → 404 observed after | 23.8 s (a single observation, not a promise) |
 | DELETE visible within 6 s | no |
 
-Published as `https://cryptokey.im/ckx/key/revocation-window.json` (`schema: ckxk-revocation-window/1`), regenerated
-with `node the implementation --live --write`.
+Published as `https://cryptokey.im/ckx/key/revocation-window.json` (`schema: ckxk-revocation-window/2`), regenerated
+with `node the implementation --live --write`. In that file `measurements.putGetVisibility` and
+`measurements.deleteVisibility` answer **two different questions** — a write becoming visible versus a delete becoming
+visible — so they must not be read side by side as one "3.8 second bound". Every number there is a sample, not a
+promise; the only promise is the same-region one, and it is structural rather than timing-based.
 
 The honest reading: a read right after a write is usually served from an edge that has not seen the write yet.
 Therefore we claim **zero window in the same region** and **no bound at all across regions** — no "revoked within X
