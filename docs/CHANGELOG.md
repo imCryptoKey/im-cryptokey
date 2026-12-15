@@ -14,6 +14,131 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-15 — v1.7.5: the enumeration covered two directories, not the site
+
+Third independent pass, this time against v1.7.4. It passed the core checks — 135/135 live artifacts byte-identical,
+every assertion in the published zip passing — and then found the claim that surrounds them still slightly wider
+than the fact.
+
+| finding | before | now |
+| --- | --- | --- |
+| "a file that is downloadable is a file that is listed" | the walk covered `/ckx/key/` and `/ckx/keyer/`; 72 further files were downloadable without a hash anchor — the SDK zip, the CLI, the MCP server, the page bundles | the walk covers the whole published tree: 282 entries |
+| directory forms were allowed through the anti-fallback filter | three example **directories** were in the HTML whitelist while the adjacent comment said directories must 404 | resolved the other way after deploying: Pages redirects `index.html` **to** the directory form, so allowing only `.html` made the pages unreachable (the live gate caught it). The six canonical paths are allowed, everything else 404s, and existence is proven by the enumeration rather than by path shape |
+| two artifacts are rewritten by the CDN | `robots.txt` (managed Content Signals prepended) and `security/index.html` (email obfuscation) could never match their hashes — the gate would fail every deploy | `edgeTransformed` records the reason; the gate verifies a content marker instead of byte equality, and the limitation is documented rather than silently exempted |
+| HTML keys answer `308` with an empty body | not documented; a `redirect: 'manual'` client reads "empty file" | `artifactRedirects` maps every such key to its final URL, and the note says to follow redirects |
+| the live gate could wait forever | no request timeout — a black-holed connection hangs instead of failing three times | 30 s per request, 3 attempts, 4-way concurrency |
+| the gate compared one direction only | extra entries on the live side (a rollback, a concurrent deploy) were invisible | both directions are compared |
+| two license files sat in the published tree | `/.key` (a signed PRO license) and `/license.key` were downloadable; they were untracked leftovers in `public/` copied by every build | removed, and the release build now **fails** if license material appears in the output |
+
+The last row is the one worth reading twice. It was found by an outside auditor walking the site, not by any of our
+gates — because every gate was scoped to the directories we had decided were interesting. A publication surface has no
+"interesting subset": either the whole tree is enumerated or the list is a sample wearing the word "enumeration".
+
+## 2026-12-15 — v1.7.4: the second audit, on the fix itself
+
+The first audit was run against v1.7.2; its nine findings shipped in v1.7.3. A second independent pass then audited
+**v1.7.3** — and found that two of the "fixes" had the same class of defect they removed.
+
+| finding | before | now |
+| --- | --- | --- |
+| the AAL gate was caller-supplied | `verifyProof(aal) `only enforced `minAal`, `action` was echoed back — an integrator copying the file inherited a **disabled** high-value gate | `ACTION_MIN_AAL` lives in the same module (`minAalFor`); the caller's `minAal` can only **raise** the requirement |
+| account-level `epoch` failed open | a `null`/string/`undefined` from `stores` skipped the whole branch — the same silent revocation failure the previous fix was about | non-integer ⇒ `CKXK_STALE_EPOCH`; a missing `stores` method ⇒ `CKXK_SESSION_UNAVAILABLE`, not a `TypeError` |
+| RP seal could be skipped by type | `tokenSeal: 123` silently fell through to the issued-token-hash path | if an issuer key is supplied, the seal must be a non-empty string and must verify |
+| `release.json` covered 40 of 133 downloadable files, while claiming "everything" | curated list; `security.md`'s own recipe pointed at an unregistered alias | the list is an **enumeration** of the published tree (132 entries + `baseUrl`), and the live gate downloads every one |
+| the R-1/R-2 regression was not in the suite | `session.js` shipped, its own regression did not — "published" was false | the R-1/R-2 suite is inside the zip and counted in `SELF-CHECK.json` (10 suites), runnable offline |
+| docs described 8 token fields, code had 11 | `seq` existed nowhere in the prose, so the sequence gate looked always-on | field table matches `TOKEN_FIELDS` (single source), `seq` documented as optional-with-consequences |
+| one assertion was a tautology | `T-13` asserted "the functions exist" | export-surface whitelist (14 names) + a frozen SHA-256 of the first proof vector, independent of the generator |
+| reproducible bytes vs. browsers | Cloudflare injects ~367 bytes of analytics into HTML on `Accept: text/html` | documented on the reproducible-build page and next to the byte count: verify with `curl -sSL` |
+
+The lesson we keep from this pair of audits: **fixing a class of defect does not immunise you from it.** Both
+regressions were "the mechanism is real, but its default is off" — the same shape as the defect the mechanism existed
+to remove.
+
+## 2026-12-15 — v1.7.3: our own reference implementation had the defect we were documenting
+
+Found by an independent read-only audit (`local-3460/mimo-v2.6-flash`) of the published artefacts, before any integrator
+ran the code. Nine findings were real; the first one invalidated the whole mechanism we had just published.
+
+**The critical one.** `verifyProof` checked that *the request* was signed by the device key, but never that *the token*
+was issued by the relying party. Token fields (`gen`, `aal`, `epoch`) were therefore client assertions: whoever held the
+device private key — a lost phone, a revoked credential — could mint `{gen: <current generation>, aal: 1}`, sign it with
+their own key, and pass. Revocation and the assurance ceiling both became decorative, in a document that claimed the
+opposite.
+
+| finding | before | now |
+| --- | --- | --- |
+| token origin never verified | accepted any well-formed token | RP seal (Ed25519 over `serializeToken(token)`) or RP-side issued-token hash lookup; neither ⇒ `CKXK_SESSION_UNVERIFIED` |
+| account epoch check unreachable | `epoch` was not in the serialization whitelist, so the branch never fired | `epoch` and `seq` are first-class fields; T-6c asserts a bumped epoch rejects |
+| `CKXK_STALE_AUTH_SEQ` existed only in the table | no sequence check anywhere | optional `seq` with monotonic enforcement via `stores.acceptAuthSeq`; T-6d asserts replay of a sequence is rejected |
+| extra token fields rejected only when serializing | `tokenRaw` bypassed the check | `tokenRaw` must equal `serializeToken(token)` byte-for-byte, else `CKXK_SESSION_INVALID` |
+| published vectors did not name their token | recomputing the last proof line gave `sha256("")` | every proof vector carries the token string it was computed with |
+| `release.json` keyer entries pointed at the wrong prefix | `GET /ckx/key/ckx/keyer/ckxk-keyer.html` → 404, and no gate caught it | all keys are site-root relative with an explicit `baseUrl`; the live parity gate now downloads **every** artefact instead of five |
+| tags `//`, `%2e%2e`, case, `;jsessionid` unpinned | third parties could normalise differently and disagree | 11 path vectors pin "preserved verbatim, never decoded" |
+| docs claimed an in-process nonce denylist | there was none | claim removed, not code added — the layer does no in-process de-duplication |
+| GET query parameters not covered by the signature | undocumented | documented as a hard constraint: protected actions must not carry their parameters only in the query |
+
+Two rules we keep from this: an audit of published artefacts finds things a code review does not, and **a mechanism that
+is not adversarial to its own author is not a mechanism**.
+
+## 2026-12-15 — v1.7.0: a release note may not be a separate act from the release
+
+Reported by **AiPlayer.IM** (ROUND8), one hour after they had verified that v1.6.99 was real artifact-by-artifact.
+Their finding: the letter said `gitSha 98aea538 / dirty false / deployedAt 09:1x`, the live `release.json` said
+`72c3a05c / dirty true / 09:04:18`. Same version, same day, two deployments — and the letter described the *third* state,
+which existed only on our disk.
+
+The mechanism we added one round earlier did its job: it told them our letter and our site disagreed. It could not tell
+them which one was true, because the letter was still hand-typed.
+
+| what changed | before | now |
+| --- | --- | --- |
+| dirty working tree | published with `dirty: true` and a note saying the hashes are authoritative | **deployment aborts**; `build-release-json.mjs` refuses unless `--allow-dirty` (local preview only) |
+| letter identity block | typed by hand from whatever we last saw | **generated**: `node the implementation --inject <letter>` |
+| pre-send check | none | `node the implementation <letter>` compares the block to the live `release.json`; a dirty live release is a failure |
+
+Also in this round, accepting the integrator's additions to the per-request authorisation design (spec text, not yet
+implemented — no claim is made that it is shipped):
+
+- **Signer origin.** A hosted page may perform a login ceremony; it may **not** produce per-request authorisation
+  signatures. Without a transaction to display, the hosted origin cannot distinguish the relying party's page from any
+  page that can ask it. Vendored same-origin signer, pinned by hash — see `platform-anchoring.md`.
+- **Nonce/JTI consistency.** Our reference implementation stores single-use records in eventually-consistent KV. We claim
+  same-region rejection, we do **not** claim cross-region linearisation, and we say so in the same terms as the
+  revocation window rather than "usually fast".
+- **Revocation granularity.** Per-credential generation for single-key revocation; account epoch reserved for
+  "everything, everywhere" (recovery-code use, password change, explicit sign-out-all).
+
+## 2026-12-15 — v1.6.98: the runner we asked you to execute was broken in the published bundle
+
+Reported by **AiPlayer.IM** (ROUND6), and — for two further instances of the same class — by applying their method to our
+own artefacts instead of arguing about it.
+
+`run-all.mjs`, the single command the verification bundle exists for, printed
+`9 suite(s) did not produce the expected output` while all nine suites passed individually. Cause: the file was
+**generated** by our build script from a template string, and the template ate the backslash in
+`/\d+ passed, \d+ failed/` — the published bytes contained `(d+) passed, (d+) failed`, which matches nothing. Our own
+`--check` executed the repository copy, so the defect was invisible from the inside. This is the sixth time a defect
+appeared only in the published form; the previous five were fixed one at a time, which is why this one is fixed by
+removing the mechanism.
+
+What changed:
+
+- `run-all.mjs` and the new `verify-totals.mjs` are **static files copied byte-for-byte**, not generated strings. The
+  test list and expected totals come from `SELF-CHECK.json`, so no number in the runner can drift.
+- Our build gate now **unpacks the published zip into a temporary directory and runs `node run-all.mjs` there** — the
+  command an external reader runs, not a repository copy. Same for the three sample zips and for the scripts published
+  under `/ckx/key/tools/` that are labelled `runsIn: anywhere`.
+- Applying that gate immediately found two more instances of the same class: `ckxk-coexist.zip` shipped a source file
+  that still imported `../../src/uvproof.js` (path rewriting missed the second import), so `node test.mjs`
+  in the unpacked sample failed with `ERR_MODULE_NOT_FOUND`. Fixed, and the sample is now executed from its zip on
+  every deploy.
+
+Also in this release: **builds are reproducible**. Until now the build injected `new Date()` into the artefact, so two
+builds of the same commit produced two different `htmlSha256` values and "reproducible" was unmeasurable. The timestamp
+now follows the `SOURCE_DATE_EPOCH` convention (git commit time by default), the deployment rebuilds the keyer and
+compares against the manifest hash, and the measurement — Node version, bundler version, lockfile hash, both digests —
+is published at `/ckx/key/reproducible-build.json`.
+
 ## 2026-12-15 — v1.6.97: we audited ourselves, and the prose specification was wrong
 
 Reported by **AiPlayer.IM** (independent verification of v1.6.96), and — for five defects nobody outside had found yet —

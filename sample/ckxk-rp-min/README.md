@@ -13,6 +13,13 @@ examples/ckxk-rp-min/
 
 线上可下载包（含 SDK 与类型）：`https://cryptokey.im/ckx/key/sample/ckxk-rp-min.zip`
 
+> **关于这里的会话**：`server.mjs` 里的 `ckxk_demo_session=1` 是一个**故意最简陋**的示例会话——一枚不绑定任何
+> 东西的 cookie，只为让控制台能演示"只有已登录的 RP 会话才允许签发 enroll/revoke 载荷"。
+> 它**不是**生产可用的会话方案：cookie 一旦被中继/窃取，登录后的所有操作都可以被接管，这与 CKX-K 的密码学性质无关
+> （同样的 cookie 在别的方案里也一样弱）。生产集成必须把会话**绑定到钥**（每次请求一次持有证明，见
+> `/ckx/key/assurance.md` 与 W50 ROUND7 的 R-1 讨论）。我们把它留在这里并写明，是因为删掉它会让示例跑不起来，
+> 而"不说明"会让它看起来像推荐做法。
+
 > **关于 npm**：SDK **没有发布到 npm**——`npm view @cryptokey/ckxk` 会 404，`@cryptokey/ckxk-server` 从来不存在。
 > 请用站点直出的 ESM `https://cryptokey.im/ckx/key/sdk/ckxk.esm.js`（类型 `ckxk.d.ts`、哈希 `MANIFEST.json`），
 > 或 clone 仓库取 `src/index.js`。**不要**写 `npm i @cryptokey/...`。
