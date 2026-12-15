@@ -14,6 +14,44 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-15 — v1.6.96: the level could decay over time, and "runnable" was not runnable
+
+Reported by **AiPlayer.IM** (independent verification of v1.6.95). Two of the three items were ours to fix in code;
+the third was a packaging defect that made every published test unusable from outside, while our own documents said
+they were re-runnable.
+
+| # | Reported | What was wrong | Who was affected | Fixed in |
+|---|---|---|---|---|
+| 1 | Verify the level is not a **historical label**: turn per-signature verification off after enrolling and check whether a high-value action still passes | It did. `cred.aal` was written at enrolment and later read for authorisation, so turning the per-signature check off left the label at `1` while the signature carried no presence proof. The downgrade happened in the **time** dimension, which no request-level check could catch. | Anyone relying on "action X requires a strong credential" after changing their own settings — the gate would pass without evidence. | v1.6.96 — authorisation now uses `aalOfRequest(cred, uvVerified)`, i.e. **this request's** proof; the stored label is exposed only as `aalCapability` in UI and audit. A relying party can additionally pin `requireUv: true` per challenge. 31 assertions (`test-aal-time-dimension.mjs`). See `docs/ASSURANCE.md`. |
+| 2 | Missing artefacts under `/ckx/key/` returned `200` + a 2.3 kB HTML page instead of `404` | The Pages project falls back to the single-page app, so a missing verification file looked like a success to `curl -o /dev/null -w '%{http_code}'` and turned out to be HTML. Worse than a 404: it produces false positives in exactly the automation a reviewer writes. | Every external reviewer, and anyone wiring our artefacts into their own checks. | v1.6.96 — an interceptor over `/ckx/key/*` answers `404 text/plain` with machine-readable pointers for any non-page path, at any depth, and is now a deploy gate (28 assertions, `test-keydoc-spa-fallback.mjs`). |
+| 3 | "Single command, externally runnable" suite — but the published test files import the server implementation, so none of them runs from a download | True, and it made our own claims unverifiable: the files existed, the dependency tree did not. `INDEX.json` said `runsIn: repository`, which was honest and useless. | Every integrator who tried to reproduce a number we published. | v1.6.96 — a self-contained bundle (`/ckx/key/suite/ckxk-verification-suite.zip`) with the handlers, SDK, keyer crypto, vectors and the **byte-identical** test files: `node run-all.mjs` runs 8 suites / 537 assertions offline, no dependencies. `SELF-CHECK.json` carries bytes + sha256 + expected output for each. |
+| 4 | `topOrigin` was not checked, so a page framing the bridge page could relay a genuine assertion | `clientDataJSON.origin` is the origin of the asserting document, which is genuinely ours inside an iframe. Only `topOrigin` (WebAuthn L3) exposes the parent. | Integrators whose users could be shown a real-looking prompt on an attacker's page. | v1.6.96 — presence of `topOrigin` is refused by default (`CKXK_UV_TOP_ORIGIN_FORBIDDEN`); an RP that deliberately embeds must pass an explicit `allowTopOrigin` value. 5 assertions in `test-uv-proof.mjs` (30 total). |
+
+### Also fixed
+
+- **Admin password change logged the operator out.** `pwAt` fencing compared second-granularity session `iat` against a
+  millisecond timestamp with a 1-second tolerance, so a slow change-password flow invalidated the very session that
+  performed it. The current session is now re-issued and a 10-minute keep-marker bound to that exact `pwAt` value
+  covers the request in flight; other sessions still die immediately. 459/459 stable.
+- **Claims ledger quoted its own runtime.** Each row embedded the measured seconds, so `--check` reported the ledger as
+  stale on every run and the only way to pass the gate was to regenerate before every deploy. Duration is now printed
+  to the log, not written into the file.
+
+### Corrections we are not making
+
+Withdrawing nothing from the previous entry, but restating one boundary, because it is the reason `aal 0` is not a
+substitute: the platform-authenticator assertion in `aal 1` must be produced by a document served under the RP's own
+domain. That is the browser's security model, not a product choice, so a stronger assurance level requires the RP to
+host that page.
+
+### What we still do not claim
+
+- No `aal 2` (no attestation chain).
+- No cross-region revocation bound. Same region is a proven zero window (no cache layer); across regions a
+  read-after-write was served stale in 29 of 30 samples, published verbatim in `/ckx/key/revocation-window.json`.
+- No immunity for an unlocked vault: its key is in page memory, so code already running in that page does not need an
+  export function.
+
 ## 2026-12-14 — v1.6.93: the four contradictions, and the one real gap
 
 Reported by **AiPlayer.IM** (acceptance review of v1.6.92). All four are fixed; the fifth was a genuine capability gap
@@ -34,6 +72,42 @@ and is now implemented.
 - **Browser-enforced origin** — structurally impossible; unchanged, and still written down as impossible.
 - **Zero dependencies on our runtime** — true for the keyer (self-hostable), untrue for the hosted public-key discovery
   endpoint (you can pin the key instead). Both are stated where they apply.
+
+## 2026-12-14 — v1.6.95: transaction binding, assurance level, revocation bound
+
+Reported by **AiPlayer.IM** (round 4 — partner-level acceptance standard v3.0). Round 4 stopped asking us to fix
+contradictions and asked a harder question: *what does a relying party lose when it hands account security to a
+platform-bound credential?* Five guarantees
+must be preserved (G-1…G-5) and five new ones must be delivered (N-1…N-4, fifth truncated in their document).
+
+| ID | Requirement | What we built | Where you verify it |
+|---|---|---|---|
+| **N-1** | A signature must cover the **operation**, not just a challenge | `challenge = SHA-256(sid ‖ txDigest)` with `canonicalTx()` (fixed key order, control characters rejected, never sanitised). The wire format stays frozen at `0x04` / doc `0.5` — every published test vector remains valid. | `node the implementation` (A-2 section: challenge derivation, amount tampering → `400 CKXK_TX_MISMATCH`, tx-stuffing refusal) |
+| **N-3** | Revocation must invalidate in-flight challenges within a **bounded** window | Revoking any device bumps `acct.epoch`; challenges carry `epochAtIssue` and are refused with `409 CKXK_STALE_EPOCH`. This is what protects the still-active device when a *different* device is revoked — the credential-status check alone would not fire. | same file (A-6 section: epoch-only bump, and the two-device case where the local credential stays `active`) |
+| **N-4** | The assurance level must be machine-readable and **non-downgradable** | `aal` is written by the server from `uvPub` enrolment, never from client fields. Fixed action table (`payout`, `vault.export`, `credential.enroll`/`revoke`, `device.add`/`remove`, `delegation.issue`, `source.disconnect` ⇒ `aal ≥ 1`). Below the minimum ⇒ `403 CKXK_AAL_TOO_LOW`, audited, **no fallback branch**. Level 2 is never written (no attestation chain). | same file (A-4 / A-11 sections: 3 actions × 2 levels matrix, weak-credential payout refusal) |
+
+Additional changes in this release:
+
+- **A-3 server-side monotonic sequence** — every successful authentication bumps `cred.authSeq`; a challenge issued
+  before it is refused with `409 CKXK_STALE_AUTH_SEQ`. Explicitly **not** built on the authenticator's `signCount`
+  (always `0` for synced credentials — clone detection built on it is theatre).
+- **A-10 default creation tier** — creating a vault now defaults to the `platform` tier when a real platform authenticator
+  is available, and says so when it is not (no silent downgrade to passphrase).
+- **New public page** — `/ckx/key/assurance.md` (assurance level, transaction binding, revocation bound, and the explicit
+  "what we still do not claim" list).
+- **`/key` UI fix** — the icon container in `.k-option` rows was being overridden by a text rule (`.k-option span`), so
+  the glyph sat top-left inside its 44×44 tile instead of centred. Fixed and gated (`ckxk-key-page.mjs`, geometry
+  assertion: `display: grid` and offset ≤ 1px).
+- **Home page** — two new "why safer" cards (transaction binding, server-verifiable presence proof) plus a
+  "no self-certification" row linking the claims ledger, the re-runnable script index and the threat model.
+
+### What we still do not claim (round 4)
+
+- **A human body is in front of the screen** — unchanged; we verify the UV bit the authenticator reports.
+- **`aal 2`** — requires an attestation chain; not implemented, therefore never written.
+- **Linearisable revocation** — same-region immediate, cross-region non-zero window, handled as "not guaranteed".
+- **Resistance to relaying a genuine payload** — the signature proves it came from the real RP key; it cannot prove the
+  user was looking at the real domain.
 
 ---
 

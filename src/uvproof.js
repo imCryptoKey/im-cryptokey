@@ -222,9 +222,11 @@ async function importUvKey(alg, raw) {
  * @param {string} p.challenge    本次挑战（b64u）—— 必须是**一次性**的
  * @param {string} p.origin       期望的规范 origin
  * @param {string} [p.uvPubFingerprint] 登记时的公钥指纹（防登记后被人替换；可选但建议）
+ * @param {string} [p.allowTopOrigin]   仅当 RP **故意**在自己页面里用 iframe 时才传：允许的顶层 origin。
+ *                                      不传（默认）= 任何带 `topOrigin` 的证明都拒绝（P-b 防 iframe 中继）
  * @returns {Promise<{ok:true, uv:true, signCount:number} | {ok:false, code:string, detail?:string}>}
  */
-export async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, origin, uvPubFingerprint }) {
+export async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, origin, uvPubFingerprint, allowTopOrigin }) {
   if (!uvPub || !uvAlg) return { ok: false, code: 'CKXK_UV_NOT_REGISTERED' };
   if (!proof?.authData || !proof?.clientDataJSON || !proof?.signature) return { ok: false, code: 'CKXK_UV_PROOF_MALFORMED' };
   if (!rpId || !challenge || !origin) return { ok: false, code: 'CKXK_UV_CONTEXT_MISSING' };
@@ -256,6 +258,22 @@ export async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, orig
   if (cd.type !== 'webauthn.get') return { ok: false, code: 'CKXK_UV_BAD_TYPE' };
   if (cd.challenge !== challenge) return { ok: false, code: 'CKXK_UV_CHALLENGE_MISMATCH' };
   if (cd.origin !== origin) return { ok: false, code: 'CKXK_UV_ORIGIN_MISMATCH' };
+
+  /*
+   * ③b P-b：iframe 中继防护。
+   *
+   * `origin` 只是**发证文档**的 origin —— 攻击者在 evil.com 里 iframe 我们的桥页时，
+   * 用户看到的是真 `cryptokey.im` 的提示，`cd.origin` 也是 `https://cryptokey.im`，
+   * 只有 `cd.topOrigin` 会暴露 `https://evil.com`（WebAuthn L3 起追究顶层 origin）。
+   *
+   * 默认口径（最严）：**只要出现 `topOrigin` 就说明被嵌入了** ⇒ 拒绝。
+   * 真要在自己页面里用 iframe 的 RP，必须显式传 `allowTopOrigin` 给出允许值 ——
+   * 这样「允许被嵌入」是一个需要主动写下来的决定，而不是默认行为。
+   */
+  if (Object.prototype.hasOwnProperty.call(cd, 'topOrigin')) {
+    if (!allowTopOrigin) return { ok: false, code: 'CKXK_UV_TOP_ORIGIN_FORBIDDEN', detail: String(cd.topOrigin) };
+    if (cd.topOrigin !== allowTopOrigin) return { ok: false, code: 'CKXK_UV_TOP_ORIGIN_MISMATCH', detail: String(cd.topOrigin) };
+  }
 
   /* ④ 用已登记的公钥验签：signature over authData ‖ SHA-256(clientDataJSON) */
   const cdHash = await sha256(clientDataJSON);

@@ -1,8 +1,8 @@
 {
   "schema": "ckxk-security-facts/1",
-  "updated": "2026-12-14",
+  "updated": "2026-12-15",
   "protoVer": 4,
-  "product": "1.6.94",
+  "product": "1.6.96",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -262,14 +262,14 @@
       "command": "node the implementation",
       "lastVerified": "2026-12-14",
       "claim": "Every signature can require a fresh platform user-verification assertion (v1.6.91).",
-      "mechanism": "Before signing, request one platform authenticator assertion and validate the UV bit in authenticatorData (offset 32, 0x04) plus rpIdHash and credential id; the request flag alone is not trusted. Fallback when the platform is unavailable is entering the unlock passphrase. 'Click only' is an explicit opt-out, off by default.",
+      "mechanism": "Before signing, request one platform authenticator assertion and validate the UV bit in authenticatorData (offset 32, 0x04) plus rpIdHash and credential id; the request flag alone is not trusted. Fallback when the platform is unavailable is entering the unlock passphrase. 'Click only' is an explicit opt-out, off by default. From v1.6.96 the proof is also rejected when clientDataJSON carries topOrigin (WebAuthn L3), which is what an attacker site gets when it frames the genuine bridge page: the framed document's origin still matches, only topOrigin exposes the parent. Refusal is the default; allowing it requires passing an explicit allowTopOrigin value.",
       "code": [
         "private:prf.js#verifyWithPlatform",
         "private:prf.js#assertUvAssertion"
       ],
       "verify": {
-        "cmd": "node tools/verify-vectors.mjs && see /ckx/key/security.md (section 5: per-signature user verification)",
-        "expect": "every signing action asks for a platform assertion that carries the UV flag (authData[32]&0x04, rpIdHash, credId all checked), falls back to the unlock password, and cancelling aborts without producing a response; the opt-out (\"click only\") is off by default and requires an explicit second confirmation"
+        "cmd": "node the implementation",
+        "expect": "30 passed, 0 failed — Ed25519 and ES256 verification, UV bit, rpIdHash, challenge/origin, key substitution, replay, DER-to-P1363, and the topOrigin framing case."
       },
       "limits": [
         "As strong as the platform authenticator only: a rooted or compromised OS can satisfy the prompt without a human. Not attestation, not a hardware key."
@@ -375,6 +375,72 @@
         "cmd": "node examples/ckxk-uv-bridge/test.mjs",
         "expect": "34 passed, 0 failed — includes replay refusal (single-use challenge), key-substitution refusal, UV=0 refusal, and server log fields rpId / rpIdHashInAuthData / expectedRpIdHash"
       }
+    },
+    {
+      "id": "aal-non-downgradable",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
+      "claim": "The assurance level used for authorisation is derived from the user-verification proof presented with THIS request, not from a stored label: a credential that enrolled a platform authenticator and then stops presenting proof drops to level 0 for that request, so high-value actions fail with 403 CKXK_AAL_TOO_LOW instead of silently passing on a historical tag. There is no fallback branch and no time-based downgrade.",
+      "mechanism": "aalOfRequest(cred, uvVerified) returns 1 only when a valid platform-authenticator assertion covering the one-shot challenge was verified for this request; otherwise 0. cred.aal (written at enrolment) is exposed only as aalCapability for UI and audit, and is never consulted for authorisation. verify.js computes needAal = max(minAalFor(action), chal.minAal), compares it with haveAal = aalOfRequest(...), refuses 403 CKXK_AAL_TOO_LOW when short, and records both uvVerified and aalCapability in the audit detail so operators can tell 'this request had proof' from 'this device could produce proof'. A relying party can additionally pin the requirement per challenge with requireUv:true, which refuses CKXK_UV_NOT_ENROLLED even when the action's own threshold is 0. Level 2 (attestation chain) is never written.",
+      "code": [
+        "public:src/_policy.js#aalOfRequest",
+        "public:src/verify.js",
+        "public:tools/test-aal-time-dimension.mjs"
+      ],
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "31 passed, 0 failed — includes the three questions verbatim: (1) turning per-signature UV off yields level 0 for that request, (2) audit distinguishes uvVerified true/false and keeps aalCapability, (3) requireUv forces UV on any action. Also covers a forged historical aal=1 field being ignored, UV bit 0 being refused, and the challenge record freezing requireUv."
+      }
+    },
+    {
+      "id": "tx-binding",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-14",
+      "claim": "A signature can be bound to exactly one operation without changing the frozen wire format: challenge = SHA-256(sid || txDigest), so changing any transaction field invalidates the signature.",
+      "mechanism": "canonicalTx() serialises [action,resource,amount,note,nonce] in a fixed order and rejects control characters instead of sanitising them. txDigest = SHA-256(canonicalTx(tx)) is folded into the 32-byte challenge, so M keeps its frozen layout (wire 0x04 / proto doc 0.5) and every published test vector stays valid. verify.js re-canonicalises the returned tx and rejects any mismatch with 400 CKXK_TX_MISMATCH; a tx present on only one side is rejected too. Ten byte-level canonicalTx vectors plus their digests are published so an independent implementation can be diffed field by field instead of by prose.",
+      "code": [
+        "public:src/_policy.js#canonicalTx",
+        "public:src/rp.js",
+        "public:src/verify.js",
+        "public:tools/test-canonical-tx.mjs"
+      ],
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "41 passed, 0 failed — 10 byte-level canonical vectors with digests, key-order independence, 8 rejection cases (over-long, control characters, missing action, non-object, array, boolean), boundary pass-through, and an independent recomputation of challenge = SHA-256(sid || txDigest)."
+      }
+    },
+    {
+      "id": "revocation-upper-bound",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-15",
+      "claim": "Revocation reaches in-flight challenges immediately within a region, and the cross-region window is measured and published rather than asserted: revoking any device bumps the account epoch (409 CKXK_STALE_EPOCH), every successful authentication bumps the credential authSeq (409 CKXK_STALE_AUTH_SEQ), and neither is cached in-process. Cross-region KV propagation is explicitly NOT claimed to be linearisable or to be a small number of seconds.",
+      "mechanism": "revoke.js increments acct.epoch when a member is removed. Challenges store epochAtIssue and authSeqAtIssue at issue time; verify.js re-reads the account record on every attempt (proven by a counting KV stub: at least two reads per verify, so there is no in-process cache) and compares both before issuing a session. The epoch check is what protects the still-active device when a different device is revoked, because the revoked credential's own status check would not fire. The published report https://cryptokey.im/ckx/key/revocation-window.json carries the measured physical bound: same-region logical window is 0 s; over the public internet PUT->GET shows p50 843 ms / p95 1433 ms / p99 2860 ms with 29 of 30 samples observing a stale read, i.e. a read right after a write is usually served from an edge that has not seen it yet.",
+      "code": [
+        "public:src/revoke.js",
+        "public:src/verify.js",
+        "public:tools/test-revocation-window.mjs",
+        "public:revocation-window.json"
+      ],
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "9 passed, 0 failed — 200 rounds of mint-then-revoke-other-device with every in-flight challenge rejected, a separate 20-round epoch-only case, and the counting-KV proof that verify reads the account record every time. Add --live --write to re-measure the cross-region bound against production KV."
+      }
     }
   ],
   "notClaimed": [
@@ -393,7 +459,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.6.94",
+    "product": "1.6.96",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

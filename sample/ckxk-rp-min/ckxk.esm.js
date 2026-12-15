@@ -196,7 +196,7 @@ async function importUvKey(alg, raw) {
   }
   throw new CborError(`unsupported alg ${alg}`);
 }
-async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, origin, uvPubFingerprint }) {
+async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, origin, uvPubFingerprint, allowTopOrigin }) {
   if (!uvPub || !uvAlg) return { ok: false, code: "CKXK_UV_NOT_REGISTERED" };
   if (!proof?.authData || !proof?.clientDataJSON || !proof?.signature) return { ok: false, code: "CKXK_UV_PROOF_MALFORMED" };
   if (!rpId || !challenge || !origin) return { ok: false, code: "CKXK_UV_CONTEXT_MISSING" };
@@ -227,6 +227,10 @@ async function verifyUvProof({ uvPub, uvAlg, proof, rpId, challenge, origin, uvP
   if (cd.type !== "webauthn.get") return { ok: false, code: "CKXK_UV_BAD_TYPE" };
   if (cd.challenge !== challenge) return { ok: false, code: "CKXK_UV_CHALLENGE_MISMATCH" };
   if (cd.origin !== origin) return { ok: false, code: "CKXK_UV_ORIGIN_MISMATCH" };
+  if (Object.prototype.hasOwnProperty.call(cd, "topOrigin")) {
+    if (!allowTopOrigin) return { ok: false, code: "CKXK_UV_TOP_ORIGIN_FORBIDDEN", detail: String(cd.topOrigin) };
+    if (cd.topOrigin !== allowTopOrigin) return { ok: false, code: "CKXK_UV_TOP_ORIGIN_MISMATCH", detail: String(cd.topOrigin) };
+  }
   const cdHash = await sha256(clientDataJSON);
   const signed = concat(authData, cdHash);
   try {

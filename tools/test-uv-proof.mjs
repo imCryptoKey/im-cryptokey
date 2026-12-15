@@ -94,7 +94,7 @@ function rawToDer(raw, size = 32) {
 }
 
 /** 产出一次真实断言（authData + clientDataJSON + signature）。 */
-async function makeAssertion(auth, { challenge, origin: org = origin, rp = rpId, uv = true, signCount = 1, atFlag = false, credId }) {
+async function makeAssertion(auth, { challenge, origin: org = origin, rp = rpId, uv = true, signCount = 1, atFlag = false, credId, topOrigin }) {
   const rpHash = await sha256(new TextEncoder().encode(rp));
   const cid = credId || crypto.getRandomValues(new Uint8Array(16));
   let tail = new Uint8Array(0);
@@ -106,7 +106,11 @@ async function makeAssertion(auth, { challenge, origin: org = origin, rp = rpId,
   new DataView(authData.buffer).setUint32(33, signCount);
   authData.set(tail, 37);
 
-  const cd = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.get', challenge, origin: org }));
+  /* `topOrigin` 只在浏览器认为「发证文档被跨源 iframe 嵌入」时出现（WebAuthn L3）。
+     我们模拟攻击者在 evil.com 里 iframe 我们的桥页：origin 仍是我们的，topOrigin 是对方的。 */
+  const cd = new TextEncoder().encode(JSON.stringify({
+    type: 'webauthn.get', challenge, origin: org, ...(topOrigin ? { topOrigin } : {}),
+  }));
   const cdHash = await sha256(cd);
   const signed = cat(authData, cdHash);
   let sig;
@@ -214,6 +218,35 @@ console.log('\n=== ⑥ DER→raw 转换（WebAuthn 用 DER，WebCrypto 用 P1363
   const raw = derToRaw(der, 32);
   ok('DER 解出 64 字节 r‖s', raw.length === 64);
   ok('往返一致：用 raw 能验签', (await verifyUvProof({ uvPub: b64u(p256.raw), uvAlg: 'ES256', proof, rpId, challenge: ch, origin })).ok);
+}
+
+console.log('\n=== ⑦ P-b：iframe 中继防护（topOrigin）');
+{
+  const auth = await makeAuthenticator('Ed25519');
+  const ch = newChallenge();
+  const { proof } = await makeAssertion(auth, { challenge: ch, topOrigin: 'https://evil.example' });
+
+  /* 攻击者站里 iframe 我们的桥页：origin 仍是我们的，只有 topOrigin 暴露对方 */
+  const embedded = await verifyUvProof({ uvPub: b64u(auth.raw), uvAlg: 'Ed25519', proof, rpId, challenge: ch, origin });
+  eq('被跨源 iframe 嵌入（带 topOrigin）⇒ 默认拒绝', embedded.code, 'CKXK_UV_TOP_ORIGIN_FORBIDDEN');
+  ok('拒绝码里带对方 origin（便于审计，不回给终端用户）', embedded.detail === 'https://evil.example');
+
+  /* 顶层文档：浏览器不写 topOrigin ⇒ 不受影响（零回归） */
+  const ch2 = newChallenge();
+  const { proof: p2 } = await makeAssertion(auth, { challenge: ch2 });
+  ok('顶层文档（无 topOrigin）⇒ 通过', (await verifyUvProof({ uvPub: b64u(auth.raw), uvAlg: 'Ed25519', proof: p2, rpId, challenge: ch2, origin })).ok);
+
+  /* RP 故意用 iframe：必须**显式**写允许值，且值必须精确匹配 */
+  const ch3 = newChallenge();
+  const { proof: p3 } = await makeAssertion(auth, { challenge: ch3, topOrigin: 'https://app.example' });
+  ok('显式 allowTopOrigin 匹配 ⇒ 通过', (await verifyUvProof({
+    uvPub: b64u(auth.raw), uvAlg: 'Ed25519', proof: p3, rpId, challenge: ch3, origin, allowTopOrigin: 'https://app.example',
+  })).ok);
+  const ch4 = newChallenge();
+  const { proof: p4 } = await makeAssertion(auth, { challenge: ch4, topOrigin: 'https://evil.example' });
+  eq('显式 allowTopOrigin 不匹配 ⇒ 拒绝', (await verifyUvProof({
+    uvPub: b64u(auth.raw), uvAlg: 'Ed25519', proof: p4, rpId, challenge: ch4, origin, allowTopOrigin: 'https://app.example',
+  })).code, 'CKXK_UV_TOP_ORIGIN_MISMATCH');
 }
 
 console.log(`\nTOTAL: ${pass} passed, ${fail} failed`);

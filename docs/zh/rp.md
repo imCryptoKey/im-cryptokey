@@ -404,13 +404,68 @@ envSig = Ed25519(RP 私钥, E)      // f(x) = u32BE(len) ‖ bytes
 
 ---
 
-## 15. 文档索引
+## 15. 保证等级与交易绑定（v1.6.95 新增，可增量采用）
+
+这一节是**可选**的：不实现也仍然是一个合规的 RP（协议 v0.5 不变、线格式 `0x04` 不变）。
+实现了就能拿到三条主登录方案给不了的东西。
+
+### 15.1 `tx`：让签名只对这一笔操作有效
+
+请求 `action:'login'` 时多带一个 `tx` 对象：
+
+```json
+{ "action": "login", "nickname": "alice",
+  "tx": { "action": "payout", "amount": "12.50", "resource": "acct:acme", "nonce": "n-1" } }
+```
+
+RP 侧（也就是你）：
+
+```js
+txDigest  = SHA-256(canonicalTx(tx));      // 固定键序 [action,resource,amount,nonce,note]
+challenge = SHA-256(sid ‖ txDigest);       // 32 字节 —— 线格式长度不变
+```
+
+- 校验回传的 `tx` 与你存下的**逐字节相同**，不同 → `400 CKXK_TX_MISMATCH`。
+- 你没带 `tx` 却收到 `tx`（或反之）→ 同样拒绝（防「偷塞交易语义」）。
+- 任何字段含控制字符 → 直接 `400`，**不做静默清洗**（清洗等于改变用户签的东西）。
+
+### 15.2 `aal`：保证等级由服务端写，客户端不能自报
+
+| 值 | 含义 |
+| --- | --- |
+| 0 | 只用解锁密码 |
+| 1 | 本机平台认证器验证过（PRF 或 UV 位） |
+| 2 | 保留（需要 attestation 验证链，我们**没有**做，所以永不写入） |
+
+高价值动作（`payout` / `vault.export` / `credential.enroll` / `credential.revoke` / `device.add` /
+`device.remove` / `delegation.issue` / `source.disconnect`）要求 `aal ≥ 1`，不满足 → `403 CKXK_AAL_TOO_LOW`。
+**不要写「那就退回口令档」的分支**——那会让等级变成装饰。
+
+### 15.3 `authSeq` / `epoch`：撤销与并发
+
+- 每次成功认证：`cred.authSeq + 1`；同一把钥的旧挑战 → `409 CKXK_STALE_AUTH_SEQ`。
+  不要用认证器的 `signCount` 做克隆检测（同步型凭据恒为 0）。
+- 撤销任一设备：`acct.epoch + 1`；签发于旧 `epoch` 的在途挑战 → `409 CKXK_STALE_EPOCH`。
+  这条对「撤销的是**另一台**设备、本机凭据仍 active」的情况才起决定作用。
+
+### 15.4 自己跑
+
+```bash
+node the implementation     # 46 条：aal 矩阵 / 交易绑定 / epoch / authSeq
+```
+
+详见 `/ckx/key/assurance.md`。
+
+---
+
+## 16. 文档索引
 
 | 文档 | 地址 |
 |---|---|
 | 规范（冻结字节） | `/ckx/key/spec.md` |
 | 二维码载荷与 F1 信封 | `/ckx/key/payloads.md` |
 | 避坑清单（现象→原因→修法） | `/ckx/key/pitfalls.md` |
+| 保证等级 / 交易绑定 / 撤销上界（v1.6.95） | `/ckx/key/assurance.md` |
 | 冻结向量 | `/ckx/key/vectors/ckxk-v1.json` |
 | 直出 SDK | `/ckx/key/sdk/ckxk.esm.js` · `/ckx/key/sdk/ckxk.d.ts` · `/ckx/key/sdk/MANIFEST.json` |
 | 机器可读清单 | `/ckx/key/manifest.json` · `/ckx/key/PAGE-MANIFEST.json` |
