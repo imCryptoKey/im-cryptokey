@@ -173,6 +173,19 @@ The honest reading: a read right after a write is usually served from an edge th
 Therefore we claim **zero window in the same region** and **no bound at all across regions** — no "revoked within X
 seconds" claim, and no claim of linearisability.
 
+### 3.3 The same physics governs replay records (`nonce` / `jti`)
+
+The per-request proof (R-1) burns a `nonce` and a token `jti` by writing them to the caller's `stores`; the reference
+store is Cloudflare KV. `verifyProof` keeps no in-process cache and no in-process denylist — a fresh `stores` instance
+would accept the same nonce again, so deduplication is entirely the store's job (`test-nonce-window.mjs`, 200 rounds:
+first use accepted, the same nonce and the same `jti` each rejected with `CKXK_DPOP_REPLAY` 200/200).
+
+Same methodology as revocation: logic window 0 in-region (the store is read on every request), and the cross-region
+window **measured and published**, not asserted (`https://cryptokey.im/ckx/key/nonce-window.json`,
+`schema: ckxk-nonce-window/1`): PUT → GET p50 1143 ms / p95 3038 ms / p99 7221 ms, a stale read in 29 of 30 samples.
+No upper bound is claimed across regions; an integrator who wants linearisable single-use records supplies a
+single-writer store with the same interface (D1 or a Durable Object).
+
 ---
 
 ## 4. Presence proof: one more refusal worth knowing

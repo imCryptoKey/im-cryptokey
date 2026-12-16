@@ -386,6 +386,16 @@ console.log('— 等级门与缺件 —');
 
   check('statusFor 未知码回落 401（不 200）', statusFor('SOMETHING_NEW') === 401);
   check('statusFor 503 = UNAVAILABLE', statusFor(SESSION_ERROR.UNAVAILABLE) === 503);
+  /* v1.10.1：HTTP 状态与错误码表（`CKXK-K-会话与仪式绑定.md` §5）对齐 —— 重放/世代前进是 409，
+     仪式绑定不一致是 400。以前这里全部 401，参考实现与文档两张皮。 */
+  check('statusFor 重放 / epoch / 世代 / 序号 = 409',
+    statusFor(SESSION_ERROR.PROOF_REPLAY) === 409
+    && statusFor(SESSION_ERROR.EPOCH_STALE) === 409
+    && statusFor(SESSION_ERROR.GENERATION_STALE) === 409
+    && statusFor(SESSION_ERROR.AUTH_SEQ_STALE) === 409);
+  check('statusFor 仪式绑定不一致 = 400', statusFor(SESSION_ERROR.PRESID_MISMATCH) === 400);
+  check('statusFor 验签失败 / 时间窗 = 401',
+    statusFor(SESSION_ERROR.PROOF_INVALID) === 401 && statusFor(SESSION_ERROR.PROOF_TS_SKEW) === 401);
 }
 
 /* ---------------------------------------------------------------- 7. 路径规范化 */

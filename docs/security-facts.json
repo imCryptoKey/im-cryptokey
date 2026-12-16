@@ -1,8 +1,8 @@
 {
   "schema": "ckxk-security-facts/1",
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "protoVer": 4,
-  "product": "1.10.0",
+  "product": "1.10.1",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -444,6 +444,27 @@
       "status": "partial"
     },
     {
+      "id": "replay-store-upper-bound",
+      "codeRefs": [
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-16",
+      "claim": "A nonce and a token jti are single-use: within a region the second use is rejected immediately, and the cross-region window is measured and published rather than asserted. The reference layer keeps no in-process cache or denylist; deduplication is entirely the caller's stores.",
+      "mechanism": "verifyProof records the request nonce and the token jti in the caller-supplied stores after the signature verifies (before the aal gate) and rejects any second use with CKXK_DPOP_REPLAY; an adapter that returns undefined is treated as a store failure (CKXK_SESSION_UNAVAILABLE, fail-closed). The reference store is Cloudflare KV: the published report https://cryptokey.im/ckx/key/nonce-window.json carries the measured physical window over the public internet: PUT->GET p50 1143 ms / p95 3038 ms / p99 7221 ms, a stale read in 29 of 30 samples; DELETE became invisible after 13.1 s in a single observation. The same-region logical window is 0 s (200 rounds: first use accepted, nonce replay and jti replay each rejected 200/200; a counting KV shows the store is read on every decision). No cross-region upper bound is claimed.",
+      "code": [
+        "public:src/session.js",
+        "public:tools/test-nonce-window.mjs",
+        "public:nonce-window.json"
+      ],
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "18 passed, 0 failed with --live --write; 14 passed offline — 200 rounds of first-use-accepted then nonce-replay and jti-replay rejected with CKXK_DPOP_REPLAY, counting-KV proof that the store is read every time, a fresh stores instance that accepts the same nonce again (no in-process denylist), and fail-closed CKXK_SESSION_UNAVAILABLE when the adapter returns undefined."
+      },
+      "status": "enforced"
+    },
+    {
       "id": "exit-without-us",
       "codeRefs": [
         "examples/ckxk-offline-restore/restore.mjs",
@@ -548,7 +569,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.10.0",
+    "product": "1.10.1",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

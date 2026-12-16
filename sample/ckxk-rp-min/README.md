@@ -9,7 +9,7 @@ examples/ckxk-rp-min/
 ├─ middleware.mjs      会话层（R-1）：封条令牌 / cookie 作用域 / 逐请求持有证明 / 错误码映射
 ├─ index.html    浏览器控制台（复制载荷进 im-CryptoKey，粘回传提交）
 ├─ test.mjs      端到端自测：扮演 RP + im-CryptoKey，跑注册→多设备→换钥→撤销（22 项）
-├─ middleware.test.mjs 会话层回归：59 项（含「持有私钥的坏人能做什么、不能做什么」）
+├─ middleware.test.mjs 会话层回归：62 项（含「持有私钥的坏人能做什么、不能做什么」）
 └─ README.md     本文件
 ```
 
@@ -61,7 +61,7 @@ cp sdk/ckxk.esm.js examples/ckxk-rp-min/
 
 cd examples/ckxk-rp-min
 node test.mjs              # 期望：22 项全 PASS（无需网络、无需 App）
-node middleware.test.mjs   # 期望：59 项全 PASS（会话层：封条 / 轮换 / 撤销 / 等级门 / 重放）
+node middleware.test.mjs   # 期望：62 项全 PASS（会话层：封条 / 轮换 / 撤销 / 等级门 / 重放）
 node server.mjs            # → https://app.localhost:8787（首次自动生成自签证书）
 CKXK_REQUIRE_PROOF=1 node server.mjs   # 绑定模式（控制台会 401：浏览器里没有私钥）
 ```

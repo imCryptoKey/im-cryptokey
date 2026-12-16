@@ -41,19 +41,21 @@ export const SESSION_COOKIE = 'ckxk_sid';
 /** 令牌 TTL 上限（`checkTokenShape` 也硬性拒绝 > 900s）。 */
 export const MAX_TTL_SECONDS = 900;
 
-/** 对外错误码 → HTTP 状态。内部原因一律不进响应体（细分原因走 `log`）。 */
+/** 对外错误码 → HTTP 状态。内部原因一律不进响应体（细分原因走 `log`）。
+ *  v1.10.1：与 `docs/ckx/CKX-K-会话与仪式绑定.md` §5 错误码表对齐（先前这几项全部写成 401，
+ *  与表里 409/400 不一致 —— 参考实现会被整段抄走，状态码也是契约的一部分）。 */
 export const STATUS_FOR = Object.freeze({
   [SESSION_ERROR.TOKEN_MISSING]: 401,
   [SESSION_ERROR.TOKEN_INVALID]: 401,
   [SESSION_ERROR.TOKEN_UNVERIFIED]: 401,
   [SESSION_ERROR.TOKEN_EXPIRED]: 401,
   [SESSION_ERROR.PROOF_INVALID]: 401,
-  [SESSION_ERROR.PROOF_REPLAY]: 401,
+  [SESSION_ERROR.PROOF_REPLAY]: 409,
   [SESSION_ERROR.PROOF_TS_SKEW]: 401,
-  [SESSION_ERROR.EPOCH_STALE]: 401,
-  [SESSION_ERROR.GENERATION_STALE]: 401,
-  [SESSION_ERROR.AUTH_SEQ_STALE]: 401,
-  [SESSION_ERROR.PRESID_MISMATCH]: 401,
+  [SESSION_ERROR.EPOCH_STALE]: 409,
+  [SESSION_ERROR.GENERATION_STALE]: 409,
+  [SESSION_ERROR.AUTH_SEQ_STALE]: 409,
+  [SESSION_ERROR.PRESID_MISMATCH]: 400,
   [SESSION_ERROR.AAL_TOO_LOW]: 403,
   [SESSION_ERROR.UNAVAILABLE]: 503,
 });
@@ -258,7 +260,7 @@ export function createSessions({
       log(`resolvePublicKey threw: ${e && e.message}`);
       return { ok: false, code: SESSION_ERROR.UNAVAILABLE, status: 503 };
     }
-    if (!publicKey) return { ok: false, code: SESSION_ERROR.GENERATION_STALE, status: 401 };
+    if (!publicKey) return { ok: false, code: SESSION_ERROR.GENERATION_STALE, status: statusFor(SESSION_ERROR.GENERATION_STALE) };
 
     const out = await verifyProof({
       publicKey,

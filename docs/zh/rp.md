@@ -267,7 +267,7 @@ return issueSession(chal.sessionId);
 `issueSession()` 上面那句话（「签发你原来的会话」）听着简单，落地要决定四件与密码学无关、却能单独毁掉整套方案的事：
 令牌放哪、哪条路由要几级、失败怎么表达、路径怎么规范化。这四件现在有发布形态：
 
-**`examples/ckxk-rp-min/middleware.mjs`**（下载包 `/ckx/key/sample/ckxk-rp-min.zip`，回归 `middleware.test.mjs` 59 项）
+**`examples/ckxk-rp-min/middleware.mjs`**（下载包 `/ckx/key/sample/ckxk-rp-min.zip`，回归 `middleware.test.mjs` 62 项）
 
 ```js
 import { createSessions } from './middleware.mjs';
