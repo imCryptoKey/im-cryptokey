@@ -14,6 +14,39 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-16 — v1.9.0: the phone end learned to scan, and to explain itself
+
+`/pair` shipped assuming the user already had a link: they would scan the desktop QR code with the phone's
+own camera app and land on the page. Two things were wrong with that assumption.
+
+| finding | before | now |
+| --- | --- | --- |
+| arriving from the tools page meant having nothing to scan | the page could only say "scan it with your camera app" — and in-app browsers, and phones whose camera app has no scanner, have no such action | an **in-page scanner**: one button, environment-facing camera, decoded with the platform barcode API where it exists and a bundled pure-JS decoder otherwise. Frames never leave the device |
+| a QR code is an attractive target | a scanned URL was trusted | only **same-origin** URLs are accepted, and only ones that carry `s` + `#t`; anything else is refused with an explanation and the camera keeps scanning. The camera is stopped *before* navigation, so the indicator cannot stay on |
+| the page never said what the desktop application is | a user was asked to install something whose name appeared once in a sentence | a short "About" block with one sentence of what it is, what part of the flow is theirs and what part is ours, and a link to the project site that opens in a new tab with `noopener noreferrer` (this page's URL carries a one-time token) |
+
+The 14 language packs gained 10 keys alongside the existing 32, and the platform gate now also asserts the
+same-origin rule, the "stop before navigate" ordering, that the camera is only ever requested from the
+scan module, and that the outbound link keeps both `noopener` and `noreferrer`.
+
+## 2026-12-15 — v1.9.0: registration and login methods became site policy
+
+Until now the two ways in (a 6-digit authenticator code, or a signing key held on the device) were simply
+both always available. Operators asked for the opposite: decide per site, and independently for registration
+and for login — e.g. **register with an authenticator app, then log in with either**. That combination is
+now a first-class setting.
+
+| finding | before | now |
+| --- | --- | --- |
+| method availability was a product-wide constant | both paths always shown and always accepted; an operator who wanted one of them closed had no way to say so | `signupMode` / `loginMode`, each `totp` \| `keyer` \| `both`, edited in the console; four endpoints enforce it (the login path is checked twice, so a challenge issued before the setting changed cannot still succeed) |
+| a setting read failure could have locked the operator out | — | policy is **not** a security boundary (that is the per-account mode plus the code and the user-verification proof), so an unreadable config falls back to `both/both` and says so in the console; it does not fail closed |
+| an invalid stored value could look saved | — | the response carries the rejected raw values separately and the console shows "not in effect"; the effective values fall back to `both` |
+| no way to keep a former registration path open after switching | — | the two dimensions are independent by design; `{signupMode:'totp', loginMode:'both'}` is the recommended mixed setting and is exercised in the test |
+
+Gate: `the implementation` (43 assertions) covers both disaster shapes — "the switch was closed
+but the endpoint still lets you through", and "the config could not be read, so everyone including the
+operator is locked out".
+
 ## 2026-12-15 — v1.8.0: `/pair` ships, and the new-vault default tier was unbuildable
 
 Two entries, both found while adding a browser test rather than by reading the code.
