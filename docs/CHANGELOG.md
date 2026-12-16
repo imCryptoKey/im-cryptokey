@@ -14,6 +14,22 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-16 — v1.11.0: the fourth protection tier (`device`) uses non-exportable Ed25519 keys
+
+`device` is a new vault protection tier next to `passphrase`, `platform` and `both`, and it is the first tier whose
+key material is not derived from a password or a platform authenticator.
+
+| what | what changed |
+| --- | --- |
+| new `device` tier | container header `anchor=3`, `iters=0`; DEK = HKDF-SHA256 over `Ed25519.sign(deviceKey, "ckxk-device-anchor-v1\n" ‖ prfSalt)` with `info=ckxk-device-anchor-v1`; `deviceKey` is an `extractable:false` CryptoKey held in origin-scoped IndexedDB (`ckxk.devicekeys.v1`) |
+| device site credentials | each credential is a separate non-exportable Ed25519 key; only its 32-byte public key leaves the browser. Vault items written under this tier carry `device:true` and **no** `seed`; `parseVault` rejects a device item containing `seed` with `CKXK_BACKUP_INTEGRITY` |
+| no silent fallback / no portable backup | `CKXK_ANCHOR_UNAVAILABLE` when the device key is missing (another browser/device) or `CKXK_ANCHOR_FAILED` when it does not match; the vault cannot be exported, imported or migrated to another tier. Moving devices requires a second enrolled device or recovery codes to re-enroll |
+| boundary | stated in the doc and the keyer UI: XSS during the page lifetime can still sign with this key; it protects against copied files/storage, not a live malicious script, so it is only meaningful together with session binding. Device tier has no platform UV (explicit click, `aal 0`) |
+| regression | `node the implementation` → **80** assertions (four-tier vectors, device container, negative cases); `node the implementation` → **29** browser assertions (default tier, persistence across reload, `exportKey` fails for raw/pkcs8/jwk, second-origin copy cannot sign) |
+
+If you build a reader for v3 containers, accept `anchor=3` as the device tier and **refuse** it in any offline/backup reader:
+the device key never leaves the browser's key store, so an exported file is not expected to open elsewhere.
+
 ## 2026-12-16 — v1.10.1: the replay-store window is measured, and the session sample matches its own error table
 
 Two small gaps closed in one patch.

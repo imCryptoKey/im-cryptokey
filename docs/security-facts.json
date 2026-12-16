@@ -2,7 +2,7 @@
   "schema": "ckxk-security-facts/1",
   "updated": "2026-12-16",
   "protoVer": 4,
-  "product": "1.10.1",
+  "product": "1.11.0",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -536,6 +536,27 @@
       "status": "enforced"
     },
     {
+      "id": "device-tier-non-exportable",
+      "codeRefs": [
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-16",
+      "claim": "The device tier (R-3, v1.11.0) keeps the vault container key and each device-tier site credential as non-extractable Ed25519 CryptoKey handles in origin-scoped IndexedDB; exportKey (raw/pkcs8/jwk) fails, serialized JSON carries no key material, and a copy of the browser storage on another origin/device cannot open the vault. A device-tier vault cannot be exported or migrated; moving devices requires a second enrolled device or recovery codes to re-enroll.",
+      "mechanism": "device.js generates Ed25519 key pairs with extractable:false and stores only CryptoKey handles in IndexedDB ckxk.devicekeys.v1 (anchor:device:v1 and cred:<credId>). The container header uses anchor=3, iters=0 and derives the DEK via HKDF-SHA256 over Ed25519.sign(deviceKey, 'ckxk-device-anchor-v1\\n' || prfSalt) with info ckxk-device-anchor-v1. Vault items of device tier store device:true and the 32-byte public key only; parseVault rejects a device item that contains seed (CKXK_BACKUP_INTEGRITY). The UI blocks export/import and migration for device tier and states the boundary.",
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "80 passed, 0 failed — four-tier KDF vectors, device container anchor=3/iters=0, no-silent-fallback errors, and device items reject seed."
+      },
+      "limits": [
+        "Not a claim that non-extractable alone is secure: XSS during the page lifetime can still call the signing functions with this key; the device tier is only meaningful together with session-to-key binding.",
+        "IndexedDB handles are origin-scoped; clearing browser data or moving to another device makes the vault unopenable without a second enrolled device or recovery codes, and there is no exportable backup for this tier.",
+        "Device tier has no platform-authenticator UV: explicit click is the UV and aal is 0, so high-value actions requiring aal >= 1 are refused."
+      ],
+      "status": "enforced"
+    },
+    {
       "id": "audit-tiers-are-verified-not-declared",
       "codeRefs": [
         "the implementation",
@@ -560,7 +581,8 @@
     "Rollback-proof publishing: no trusted external baseline exists for the published material.",
     "Third-party audited: no external security audit has been completed.",
     "Absolute security, or any superlative claim.",
-    "Zero knowledge about users: nickname, public keys, member lists, timestamps, and login metadata are stored."
+    "Zero knowledge about users: nickname, public keys, member lists, timestamps, and login metadata are stored.",
+    "Non-extractable device keys alone are not a security guarantee: XSS during the page lifetime can still sign with them; they protect copied files/storage, not against a live malicious script, and are only meaningful with session binding."
   ],
   "limits": [
     "Storage is eventually consistent (KV); revoke is confirmed after settle and read-back, not linearizable.",
@@ -569,7 +591,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.10.1",
+    "product": "1.11.0",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"
