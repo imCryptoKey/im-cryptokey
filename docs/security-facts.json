@@ -2,7 +2,7 @@
   "schema": "ckxk-security-facts/1",
   "updated": "2026-12-15",
   "protoVer": 4,
-  "product": "1.9.3",
+  "product": "1.10.0",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -455,6 +455,81 @@
       "claim": "An exported passphrase-tier backup can be opened without any of our code: a 150-line reader that imports only node:crypto decrypts the very container our product seals, verifies the manifest, and refuses a wrong passphrase, a single flipped bit, a downgraded KDF iteration count, and a platform-anchored container (by name, with an explanation). Portability and platform anchoring are a documented trade-off chosen per vault, not a lock-in.",
       "mechanism": "SAFE v2 is a 37-byte header plus AES-256-GCM: PBKDF2-SHA256(passphrase, salt, iters) with iters in [600000, 2000000], 16-byte tag, plaintext JSON with a SHA-384 manifest over the item list. The published reader re-implements that from the spec using node:crypto and is asserted against a fixture sealed by the product code (byte-identical plaintext). SAFE v3 additionally derives the key from a platform-authenticator PRF output under a specific RP ID, which no third party (and no backup file) contains — that is why v3 is refused by name rather than opened.",
       "status": "verified"
+    },
+    {
+      "id": "release-manifest-signed-and-monotonic",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-16",
+      "claim": "The published byte inventory is signed with Ed25519 and carries a monotonic sequence number, so a rollback to an older (still validly signed) manifest is detectable and rejected rather than silently accepted. A third party can run the verifier from the site itself, without cloning this repository.",
+      "mechanism": "build-release-json.mjs enumerates every downloadable file under dist/ with its sha256, stamps release.seq (reusing the online seq when the gitSha is unchanged, incrementing otherwise, and failing closed if the online manifest cannot be read), signs the exact manifest bytes, and writes release.json.sig + release.pub. verify-release-chain.mjs pins the project public key in source (never trusting a co-downloaded release.pub), checks schema/alg/keyId/releaseSha256/seq, verifies the signature, and compares seq against a local high-water mark: a lower seq fails, an equal seq with a different gitSha fails (sequence reuse), and a missing pin is reported as 'no rollback check performed' instead of passing silently.",
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "Fetches https://cryptokey.im/ckx/key/release.json and its .sig, verifies the Ed25519 signature against the public key compiled into the script, and exits 0; tampering with any byte of the manifest makes it exit 2"
+      },
+      "limits": [
+        "The signature proves who assembled this inventory, not that the running code is benign: Cloudflare can still inject analytics into HTML responses and robots.txt is edge-rewritten, so those two files are documented as not byte-verifiable in the browser.",
+        "Rollback detection requires a pin (a previously observed seq). A first-time visitor has no pin and therefore gets signature verification only.",
+        "Private signing key lives offline and is never in the repository or CI; an unsigned (dirty-tree) build is explicitly marked signed:false and fails the deploy gate."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "every-error-code-has-a-legal-transition",
+      "codeRefs": [
+        "docs/public/state-machine.json",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-16",
+      "claim": "Every CKXK_* error code that appears anywhere in the shipped code is mapped to a legal state-machine transition, and every code listed in the published table actually occurs in the code. A client can therefore reason about failure as a state transition instead of a string taxonomy.",
+      "mechanism": "docs/public/state-machine.json declares four machines (account, credential, token, vault) with 19 transitions; each transition lists the error codes it can return. The gate scans functions/, packages/, src/, tools/ and examples/ for CKXK_* literals and asserts the mapping in both directions (code without a transition fails; table entry absent from code fails), plus structural checks: initial/terminal states exist, transition ids are unique, HTTP statuses are 3-digit, and the human chapter is a byte-exact regeneration of the machine-readable table.",
+      "limits": [
+        "The scan is static: it catches codes that appear as literals, not codes constructed at runtime from a prefix plus a variable. Such construction is therefore forbidden by review, not by the gate.",
+        "The mapping says which transition may return a code, not that it is reachable in every deployment (feature flags and KV/D1 bindings differ)."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "protocol-freeze-has-dates",
+      "codeRefs": [
+        "docs/public/protocol-schedule.json",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-16",
+      "claim": "The current protocol revision has a freeze date and the next revision has an earliest date, both machine-checked; any deprecation must be announced at least 90 days before its sunset. 'Frozen' is a claim with dates, not a adjective.",
+      "mechanism": "protocol-schedule.json records current (4.1, wire 0x04, doc 0.5, frozen 2026-12-14), next earliest (2027-06-14), the deprecation floor (90 days) and the revision history. The gate asserts: current.frozenAt <= today < next.earliest; history frozen dates are non-decreasing with supersededAt >= frozenAt and the last entry identical to current; every deprecation's sunset - announced >= minNoticeDays (security exceptions must be declared with a reason); minNoticeDays >= 90; wire/doc match the machine-readable version ledger; and the human page is a byte-exact regeneration of the JSON.",
+      "verify": {
+        "cmd": "curl -s https://cryptokey.im/ckx/key/protocol-schedule.json",
+        "expect": "The published schedule is the same document the gate validates (listed with its sha256 in the signed release manifest)"
+      },
+      "limits": [
+        "A date is not a guarantee of backwards compatibility by itself: it constrains when we may change the wire, and the change log still has to describe what changed."
+      ],
+      "status": "enforced"
+    },
+    {
+      "id": "audit-tiers-are-verified-not-declared",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-16",
+      "claim": "Every login and revoke audit record carries the protection tier that was actually in force (platform / passphrase / dual) alongside the assurance level, and the tier is derived only from evidence the server verified. A client-declared container anchoring is recorded as a separate unverifiable field and can never raise the tier, and no authorization decision reads the tier.",
+      "mechanism": "protectionTierOf({uvVerified, declaredAnchor}) returns platform when this request carried a verified platform-authenticator presence proof, passphrase when it did not, and dual when the proof verified and the client separately declared a dual-factor container. The declared value passes a strict whitelist (platform/passphrase/both) and is stored as tierDeclared; an unknown value is dropped rather than mapped to something stronger. The admin audit list exposes strength=weak|strong filtering, a per-page weak count, and flattens aal/protectionTier/tierDeclared into CSV columns so weak operations are not buried inside a JSON blob.",
+      "limits": [
+        "The passphrase half of a dual-factor container is never verified by the RP (it unlocks the local vault), so 'dual' is a description anchored on the verified platform half, not a claim that the RP checked two factors.",
+        "Records written before v1.10.0 have no tier field and are shown as 'not recorded' rather than inferred."
+      ],
+      "status": "enforced"
     }
   ],
   "notClaimed": [
@@ -473,7 +548,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.9.3",
+    "product": "1.10.0",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

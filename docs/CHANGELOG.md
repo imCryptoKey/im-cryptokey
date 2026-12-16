@@ -14,6 +14,33 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-16 — v1.10.0: four things that were only asserted now have dates, tables and a verifier
+
+This release is not a feature. It closes four places where we described a property in prose that nobody outside could
+check. Each one now has a machine-readable artifact, a gate that fails the deployment, and a command you can run.
+
+| gap | what was true before | what is true now |
+| --- | --- | --- |
+| `release.json` could be rewritten to an older (valid) copy and nothing noticed | the manifest listed bytes; nothing ordered the manifests | `seq` is monotonic and signed; `verify-release.mjs` rejects a lower `seq` (or a reused `seq` with a different `gitSha`) against a pin you keep |
+| error codes were a string taxonomy | `CKXK_*` codes were scattered across `functions/`, `packages/`, `src/` | `docs/public/state-machine.json`: 4 machines, 19 transitions, **116 codes**; the gate scans the code and fails if a code has no legal transition, or a table row has no code |
+| "the protocol is frozen" was an adjective | freezing was implied by the change log | `docs/public/protocol-schedule.json`: frozen 2026-12-14, next revision no earlier than 2027-06-14, deprecation floor **90 days**; dates are asserted, and a past-departed freeze date fails the deploy |
+| the audit log recorded `aal`, but not *which* mechanism carried it | "strong" vs "weak" had to be inferred from `uvVerified` | every login/revoke record carries `protectionTier` (`platform` / `passphrase` / `dual`) derived **only** from a verified presence proof, plus `tierDeclared` for what the client claims (never able to raise the tier); the admin log filters `strength=weak` and counts weak rows per page |
+
+Two of these are worth reading in full before you integrate:
+
+- [RELEASE-IDENTITY.md](RELEASE-IDENTITY.md) — the manifest is now `ckxk-release/2`. If you parse it, `seq`, `signed`,
+  `releasePubKey`, `keyId` and `signature` are additive; nothing was removed. The detached signature is over the exact
+  bytes of `release.json`, and the verifier pins the public key in its own source rather than trusting a co-downloaded
+  `release.pub`.
+- [SECURITY-FACTS.md](SECURITY-FACTS.md) — four new claims (`release-manifest-signed-and-monotonic`,
+  `every-error-code-has-a-legal-transition`, `protocol-freeze-has-dates`, `audit-tiers-are-verified-not-declared`), each
+  with a command that is executed inside our deployment gate. If one of those commands stops passing, the release stops.
+
+We also decided **not** to attach release bundles to GitHub Releases. A second inventory that is "mostly the same" as
+`release.json` drifts the first time one side is updated; the artifacts already live at enumerated URLs with hashes in a
+signed manifest. GitHub carries this changelog and a pointer, nothing else. That reasoning is documented in
+[RELEASE-IDENTITY.md](RELEASE-IDENTITY.md#why-we-do-not-host-release-archives-on-github).
+
 ## 2026-12-17 — v1.9.3: the session layer is now something you can copy, not just read about
 
 Our integration doc listed one row as *not published*: the RP middleware — the HTTP layer, the cookie scope and the
