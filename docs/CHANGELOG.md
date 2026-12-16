@@ -14,6 +14,59 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-16 — v1.9.2: a missing build artifact used to look like a broken site
+
+A user opened the phone page minutes after a deploy and got:
+
+```
+'text/html' is not a valid JavaScript MIME type
+https://cryptokey.im/assets/Pair-<hash>.js
+```
+
+The file was live. The report was still correct, and the class of defect is worth writing down: **an asset
+that is missing from the current deployment was answered with the SPA fallback** — `200` and the site's
+`index.html`. The browser therefore reported a MIME type, not a 404, and nothing in the message pointed at
+the real cause (that hash belongs to the previous build; an open tab or a service-worker cache can still ask
+for it after a deploy). Any deploy could produce this for any lazy-loaded route.
+
+| finding | before | now |
+| --- | --- | --- |
+| missing artifact ⇒ `200 text/html` | the SPA fallback answered every unknown path, including `/assets/*` | `the implementation` rewrites any HTML response under `/assets/*` to `404 text/plain` + `no-store`. A redirect rule cannot do this: Pages `_redirects` accepts only 200/301/302/303/307/308, so a `404` rule is dropped silently — it was written, it looked right, and the live probe proved it did nothing |
+| the failing tab stayed broken until the user reloaded by hand | — | `vite:preloadError` triggers one automatic reload, rate-limited to once per 30 s per tab so a genuinely broken build cannot loop |
+| the document itself was cacheable | `Cache-Control: public, max-age=3600` on everything, including the shell | the shell now always revalidates (`no-cache, must-revalidate`); `*.html` stays `no-store`. The 404 body (`asset-missing.txt`) is `no-store` too — caching "you are on an older deployment, reload" is how a client stays stuck |
+| an already-poisoned client had no way out | the poisoned entry is keyed by the chunk URL and `.js` is pinned to `max-age=14400` on this zone | the two affected route chunks were renamed (see the incident comment at the top of `the implementationx`), so the stale entry no longer matches anything the app asks for |
+| an error cached at the edge stayed for four hours | nothing purged the edge | every deploy purges the zone (`the implementation`) before the live probes run |
+
+Gates, because "the file says so" is not evidence:
+
+- `the implementation` — 24 assertions: the middleware classifies by content type, returns
+  `404 text/plain no-store`, only `GET`/`HEAD`; and `_redirects` must **not** contain a `404` rule.
+- `the implementation` — the invariant the report was really about: every chunk named by the
+  live shell (and by its lazy-import table) must come back `200` and not HTML, and the live reference set
+  must equal the local build's.
+- the deploy's live probe asserts `GET /assets/<missing>.js` ⇒ **404 + text/plain**, and every deploy
+  purges the zone afterwards.
+
+## 2026-12-16 — v1.9.1: "the computer went offline" was us, not the computer
+
+A real iPhone run against the desktop application produced three reports in ten minutes. All three were
+our defects, and the third one is the kind that only a real device finds.
+
+| finding | before | now |
+| --- | --- | --- |
+| choosing a file made the page announce **"the computer went offline — generate a new QR code"** | we treated the ICE state `disconnected` as terminal. Opening the system file picker backgrounds the PWA; iOS suspends it and ICE reports `disconnected` for a few seconds, then recovers. The user was told to throw away a working pairing | `disconnected` gets an 8-second grace period and is only terminal if it does not return to `connected`; `failed` and `closed` stay immediate. Returning to the foreground re-checks the channel **before** the file picker opens |
+| a drop had exactly one message, and it was usually wrong | every disconnect said "the computer went offline", including disconnects after the file had been fully sent | three states instead of one: **finished** (all bytes handed to the channel, no save ack yet ⇒ "sent — check the receive list", not an error), **mid-send** ("the file did not finish"), **idle** ("the link dropped"). A one-line `ice=… · dc=…` diagnostic appears only in failure states |
+| the green viewfinder did not line up with the picture | the frame was a box inset by a fixed number of pixels while the `<video>` was `object-fit: cover` inside a differently shaped box — the crop is centred, the frame was not | video fills its box absolutely; the frame is a centred square in that same box. Cropping can no longer move the frame off the picture |
+| "Choose files" was the least legible button on the page | a `<label>` with `text-sm text-center` on a 44 px block, so the glyphs sat high in the box | `flex items-center justify-center`, `text-base`, 52 px, with an upload icon — the same weight as the other primary actions |
+
+The "About AiBOX" block also stopped calling AiBOX a file manager: it is described in the vendor's own terms
+— a desktop AI-tool installer for people who just want it to work — in all 14 languages.
+
+The protocol-side question this exposed is written into the integration note: a dropped DataChannel cannot
+be rebuilt on the same token because the state machine is forward-only and `answer` has already been
+written. If the desktop end can emit a second `offer` while the session is `answered`, the phone will pick
+it up and the user keeps the QR code; otherwise "scan a new QR code" is the truth and the copy says so.
+
 ## 2026-12-16 — v1.9.0: the phone end learned to scan, and to explain itself
 
 `/pair` shipped assuming the user already had a link: they would scan the desktop QR code with the phone's
@@ -29,6 +82,11 @@ The 14 language packs gained 10 keys alongside the existing 32, and the platform
 same-origin rule, the "stop before navigate" ordering, that the camera is only ever requested from the
 scan module, and that the outbound link keeps both `noopener` and `noreferrer`.
 
+The same review tightened the scanner: `video.play()` is no longer awaited (a promise that never settles
+would have held the camera open with no way to stop it), the frame is scaled to 720 px on its long edge
+before decoding instead of copying a full 1080p frame five times a second, and the token-bearing URL is
+reached with `location.replace` so a one-time token does not accumulate in the browser history.
+
 ## 2026-12-15 — v1.9.0: registration and login methods became site policy
 
 Until now the two ways in (a 6-digit authenticator code, or a signing key held on the device) were simply
@@ -43,9 +101,17 @@ now a first-class setting.
 | an invalid stored value could look saved | — | the response carries the rejected raw values separately and the console shows "not in effect"; the effective values fall back to `both` |
 | no way to keep a former registration path open after switching | — | the two dimensions are independent by design; `{signupMode:'totp', loginMode:'both'}` is the recommended mixed setting and is exercised in the test |
 
-Gate: `the implementation` (43 assertions) covers both disaster shapes — "the switch was closed
-but the endpoint still lets you through", and "the config could not be read, so everyone including the
-operator is locked out".
+Gate: `the implementation` (53 assertions) covers the disaster shapes — "the switch was closed
+but the endpoint still lets you through", "the config could not be read, so everyone including the operator
+is locked out", and the two below.
+
+An independent read-only review of that first cut found three holes that the tests did not describe yet:
+
+| finding | before | now |
+| --- | --- | --- |
+| `loginMode='totp'` closed the key login path at two endpoints, but **recovery** issued a session anyway once the recovery code had rotated the key — so anyone holding a recovery code walked through the closed door | recovery signed a session unconditionally | recovery still rotates the key (a user who lost the device must be able to), but signs a session only when key login is open; otherwise the response says the key was replaced and the session was skipped (`sessionSkipped: 'login_mode'`) |
+| a config that had been saved but could no longer be decrypted looked identical to a config that was never saved | both reported `source: 'default'` | the unreadable case is its own state (`source: 'error'`) with its own console badge and an explicit warning: the settings you saved are not in effect, the defaults are |
+| two independent dimensions allowed a self-contradicting pair, e.g. `signup='both' + login='keyer'`: an authenticator-app user could register and then never sign in again | accepted | the pair must satisfy `loginMode ⊇ signupMode`: rejected at save time (`400 incoherent_auth`) and clamped on read towards the *narrower registration*, never towards a wider login |
 
 ## 2026-12-15 — v1.8.0: `/pair` ships, and the new-vault default tier was unbuildable
 
