@@ -2,7 +2,7 @@
   "name": "@cryptokey/ckxk",
   "version": "0.1.0",
   "protoVer": 4,
-  "builtAt": "2026-12-16T10:13:15.214Z",
+  "builtAt": "2026-12-16T11:15:57.687Z",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"
@@ -10,15 +10,15 @@
   "note": "静态 ESM 直出：无需 npm 安装。Node >= 20 或现代浏览器（WebCrypto Ed25519）。",
   "files": {
     "ckxk.esm.js": {
-      "bytes": 35610,
-      "sha256": "a940ab684462fe2845da6d200b2fac41aeb74e7439870afb94fd381d02b48326",
-      "sha384": "sha384-dW7mnym2VBKPYinwZwqR3LFtb0i2fX7Fnjyf4BZZ7TquVxmVbFfVno9qRFxM7OXg",
+      "bytes": 35786,
+      "sha256": "a8d84991387573b54bc4b66c5a009a0a561237cb901bdad4393e8ae7e499c3bb",
+      "sha384": "sha384-rlJyH63hEXnc9jfr+PdaVP3vh9j4t6rL7Jk3hJutPWR9GIkB/rjL+pT6wMwtsYAf",
       "url": "/ckx/key/sdk/ckxk.esm.js"
     },
     "ckxk.d.ts": {
-      "bytes": 6237,
-      "sha256": "8fdcabefa181a6a40969d3d6d5f72bbcdb304cffedeb6ee219d735d9f44b068f",
-      "sha384": "sha384-o3MccPd9BoJA3MxlEXyzQXgQ7FY2NWobfsY6Ft/EftUpLWsgZubpwFVTc0jBB6hD",
+      "bytes": 6400,
+      "sha256": "5eeb39b67b1443faae241e31e86b5fa64d00c176aa0a5489b3b51e43ace672c6",
+      "sha384": "sha384-R9OfLRuaYjVhQVk57fXi5hREfTWDK6E71Ao4Xr5Rsd+SOPmoccR3dbJbg5qL2Hst",
       "url": "/ckx/key/sdk/ckxk.d.ts"
     }
   },
@@ -55,6 +55,7 @@
     "checkTokenShape",
     "coseToRaw",
     "decodeBase64url",
+    "default",
     "derToRaw",
     "encodeBase64url",
     "encodeBridgeRequest",

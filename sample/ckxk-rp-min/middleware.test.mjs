@@ -13,6 +13,7 @@ import {
   canonicalProofInput,
   encodeBase64url,
   serializeToken,
+  checkTokenShape,
   SESSION_ERROR,
 } from './ckxk.esm.js';
 import {
@@ -123,6 +124,7 @@ const makeRequest = async (cookie, {
 
 /** `set-cookie` → cookie 值（轮换后的那一枚）。 */
 const cookieValueOf = (setCookie) => String(setCookie || '').slice(`ckxk_sid=`.length).split(';')[0];
+const cookieOfFromSetCookie = (out) => cookieValueOf(out.headers && out.headers['set-cookie']);
 const cookieOf = (issued) => cookieValueOf(issued.cookie);
 
 /* ---------------------------------------------------------------- 1. cookie 层 */
@@ -152,7 +154,13 @@ console.log('— 签发与封条 —');
   check('cookie 里带封条（tokenStr.seal）', !!parsed && parsed.seal.length > 20);
   check('令牌 TTL ≤ 900s', s.token.exp - s.token.iat === MAX_TTL_SECONDS);
   check('jti 是随机的 22 字符 base64url', typeof s.token.jti === 'string' && s.token.jti.length === 22);
-  check('serializeToken 是固定字段顺序（可复算）', serializeToken(s.token) === s.tokenStr);
+  check('令牌形态合法（checkTokenShape 放行）', checkTokenShape(s.token, { now: clock }) === null);
+  check('两枚令牌的 jti 不同（真随机，不是常量）', (await sessions.issue({ sid: 'sid-1', credId: 'cred-1', gen: 1, aal: 1 })).token.jti !== s.token.jti);
+  /* cookie 值的字符集：RFC 6265 不允许 `"` `,` `;` `\` 与空白 —— 令牌是 JSON，直接塞进去就是「服务端自测全过、
+     到浏览器里会话莫名掉」的来源。这里按字节断言只出现 cookie-octet。 */
+  const rawCookieValue = cookieOf(s);
+  check('cookie 值只含 RFC 6265 允许的字符', /^[A-Za-z0-9._~!$&'()*+\-/:<=>?@[\]^`{|}]+$/.test(rawCookieValue), rawCookieValue.slice(0, 24));
+  check('cookie 值不含 JSON 引号/花括号（已 base64url 编码）', !/["{},;\s]/.test(rawCookieValue));
 }
 
 /* ---------------------------------------------------------------- 3. 正常路径 */
@@ -328,6 +336,21 @@ console.log('— 等级门与缺件 —');
   const uOut = await sessions.require({ ...unknown.req, url: '/api/whatever' }, { action: 'no.such.action', proof: unknown.proof });
   check('未知动作按 1 级（fail-closed）', uOut.ok === false && uOut.code === SESSION_ERROR.AAL_TOO_LOW);
 
+  /* 轮换策略：只有「证明验过了、只是等级不够」才补票；坏证明/重放/过期一律不补（偷来的 cookie 不能靠发假证明续命） */
+  const s6 = await sessions.issue({ sid: 'sid-1', credId: 'cred-1', gen: 1, aal: 1 });
+  const c6 = cookieOf(s6);
+  const badProofOut = await sessions.require(
+    { method: 'POST', url: '/api/payout', headers: { cookie: `${SESSION_COOKIE}=${c6}`, 'x-ckxk-ts': String(Math.floor(clock / 1000)), 'x-ckxk-nonce': 'n-bad' }, body: '' },
+    { action: 'payout', proof: 'AAAA' },
+  );
+  check('坏证明不换票（不给新 jti）', badProofOut.ok === false && !badProofOut.headers);
+
+  const s7 = await sessions.issue({ sid: 'sid-1', credId: 'cred-1', gen: 1, aal: 1, seq: 7 });
+  const c7 = cookieOf(s7);
+  const r7 = await makeRequest(c7, { method: 'GET', path: '/api/state', body: '' });
+  const rot = await sessions.require({ ...r7.req, url: '/api/state', method: 'GET', body: '' }, { action: 'vault.read', proof: r7.proof });
+  check('轮换不沿用 seq（严格递增适配器不会卡住下一次）', rot.ok === true && unpackCookie(cookieOfFromSetCookie(rot)).token.seq === undefined);
+
   const noCookie = await sessions.require({ method: 'POST', url: '/api/payout', headers: {} }, { action: 'payout' });
   check('没有 cookie → TOKEN_MISSING（401）', noCookie.ok === false && noCookie.code === SESSION_ERROR.TOKEN_MISSING && noCookie.status === 401);
 
@@ -336,6 +359,30 @@ console.log('— 等级门与缺件 —');
 
   const noProof = await sessions.require({ ...req, headers: { ...req.headers } }, { action: 'vault.read' });
   check('有 cookie 无证明头 → PROOF_INVALID', noProof.ok === false && noProof.code === SESSION_ERROR.PROOF_INVALID);
+
+  /* 存储故障 ≠ 撤销：读成员表抛异常必须是 503，不能假装「这把钥已失效」 */
+  const { sessions: s8, stores: st8 } = mkSessions();
+  const t8 = await s8.issue({ sid: 'sid-1', credId: 'cred-1', gen: 1, aal: 1 });
+  const c8 = cookieOf(t8);
+  const r8 = await makeRequest(c8, { method: 'GET', path: '/api/state', body: '' });
+  const broken = createSessions({
+    issuerPrivateKey: rpKeys.privateKey,
+    issuerPublicKey: rpKeys.publicKey,
+    stores: st8,
+    resolvePublicKey: () => { throw new Error('db down'); },
+    now,
+  });
+  const dOut = await broken.require({ ...r8.req, url: '/api/state', method: 'GET', body: '' }, { action: 'vault.read', proof: r8.proof });
+  check('成员表读取抛异常 → 503（不是 401「已撤销」）', dOut.ok === false && dOut.status === 503, JSON.stringify(dOut));
+
+  /* 去重适配器返回 undefined（漏了 return）必须 fail-closed，而不是「永不去重」 */
+  const leaky = mkSessions();
+  leaky.stores.seenNonce = async () => undefined;
+  const t9 = await leaky.sessions.issue({ sid: 'sid-1', credId: 'cred-1', gen: 1, aal: 1 });
+  const c9 = cookieOf(t9);
+  const r9 = await makeRequest(c9, { method: 'GET', path: '/api/state', body: '' });
+  const lOut = await leaky.sessions.require({ ...r9.req, url: '/api/state', method: 'GET', body: '' }, { action: 'vault.read', proof: r9.proof });
+  check('seenNonce 返回 undefined（适配器漏 return）→ 503，不当成未见', lOut.ok === false && lOut.status === 503, JSON.stringify(lOut));
 
   check('statusFor 未知码回落 401（不 200）', statusFor('SOMETHING_NEW') === 401);
   check('statusFor 503 = UNAVAILABLE', statusFor(SESSION_ERROR.UNAVAILABLE) === 503);

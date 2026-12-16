@@ -90,16 +90,24 @@ export function readCookie(header, name = SESSION_COOKIE) {
   return '';
 }
 
-/** `tokenStr.seal` 的拼装/拆解：`.` 不在 base64url 与 JSON 的字符集里，取最后一个点即安全。 */
-export const packCookie = (tokenStr, seal) => `${tokenStr}.${seal}`;
+/**
+ * cookie 值 = `base64url(tokenStr) . seal`。
+ *
+ * 为什么不是直接把 `tokenStr` 塞进 cookie：令牌是 JSON，里面有 `"` `{` `,`，而 RFC 6265 的
+ * `cookie-octet` 明确排除 `"` `,` `;` `\` 与空白。各浏览器对这些字符的容忍度并不一致（有的静默改写、
+ * 有的整枚丢弃），于是「服务端自己测全过、到用户浏览器里会话莫名掉」—— 这类问题最难查，因为它不报错。
+ * base64url 只留 `[A-Za-z0-9_-]`，两侧的字符集都被 RFC 明确允许。
+ */
+export const packCookie = (tokenStr, seal) => `${encodeBase64url(enc.encode(tokenStr))}.${seal}`;
 export function unpackCookie(value) {
   const raw = String(value || '');
   const i = raw.lastIndexOf('.');
   if (i <= 0) return null;
-  const tokenStr = raw.slice(0, i);
+  const tokenPart = raw.slice(0, i);
   const seal = raw.slice(i + 1);
-  if (!tokenStr || !seal) return null;
+  if (!tokenPart || !seal) return null;
   try {
+    const tokenStr = new TextDecoder().decode(decodeBase64url(tokenPart));
     return { token: JSON.parse(tokenStr), tokenStr, seal };
   } catch {
     return null;
@@ -181,9 +189,12 @@ export function createSessions({
     if (!rotate) return {};
     const iat = Math.floor(now() / 1000);
     if (token.exp - iat < 1) return {}; /* 剩余不足 1 秒：不再续，让客户端重新登录 */
+    /* 不沿用 `seq`：`seq` 是「同一把钥的第几次认证」，而轮换只是把**同一份 RP 授权**换一张票。
+       沿用会让锁定「序号严格递增」的适配器在下一个请求上直接拒绝（旧序号已被 consume）。
+       不带 `seq` = 这一枚令牌不参与序号门（那一道门的价值在仪式签发时体现）。 */
     const fresh = await issue({
       sid: token.sid, credId: token.credId, gen: token.gen, epoch: token.epoch ?? 0,
-      aal: token.aal, seq: token.seq, presid: token.presid, exp: token.exp,
+      aal: token.aal, presid: token.presid, exp: token.exp,
     });
     return { 'set-cookie': fresh.cookie };
   }
@@ -238,7 +249,15 @@ export function createSessions({
     if (!proof) return { ok: false, code: SESSION_ERROR.PROOF_INVALID, status: 401 };
 
     /* 公钥来自**成员表**而不是令牌：令牌里只有一个 credId。撤销 = 成员表里查不到（或 gen 变了）。 */
-    const publicKey = await resolvePublicKey(token.credId).catch(() => null);
+    let publicKey;
+    try {
+      publicKey = await resolvePublicKey(token.credId);
+    } catch (e) {
+      /* 读成员表**出错**和「这把钥已被撤销」是两件事：前者是 503（等会儿再试），后者是 401（去重新配对）。
+         以前一律 `catch(() => null)`，于是数据库抖一下，用户看到的就是「你的钥匙已失效」——错的诊断比错误本身更贵。 */
+      log(`resolvePublicKey threw: ${e && e.message}`);
+      return { ok: false, code: SESSION_ERROR.UNAVAILABLE, status: 503 };
+    }
     if (!publicKey) return { ok: false, code: SESSION_ERROR.GENERATION_STALE, status: 401 };
 
     const out = await verifyProof({
@@ -264,11 +283,11 @@ export function createSessions({
     if (!out.ok) {
       if (out.error) log(`verifyProof threw: ${out.error && out.error.message}`);
       /* `jti` 与 `nonce` 在等级门**之前**就被记账（见 session.js ⑥→⑦ 的顺序），所以一次被拒的请求
-         会顺手烧掉这枚令牌。为了不让「用户点错一次就得重新登录」，凡是在封条/结构已经验过之后才失败的，
-         都顺手轮换一枚同等级的令牌发回去。封条本身验不过（伪造/过期）的一律不给。 */
-      const rotatable = ![
-        SESSION_ERROR.TOKEN_INVALID, SESSION_ERROR.TOKEN_UNVERIFIED, SESSION_ERROR.TOKEN_EXPIRED,
-      ].includes(out.code);
+         会顺手烧掉这枚令牌。为了不让「用户点错一次就得重新登录」，只在**证明本身已经验过、只是等级不够**时
+         才补一枚同等级的令牌（`AAL_TOO_LOW` 是唯一能确定这一步的码：它排在验签与记账之后）。
+         其余失败 —— 坏证明、重放、时间窗、epoch/gen 过期、存储不可用 —— **一律不换票**：
+         一枚被偷的 cookie 不该靠「一直发假证明」把自己续下去。 */
+      const rotatable = out.code === SESSION_ERROR.AAL_TOO_LOW;
       return {
         ok: false,
         code: out.code,

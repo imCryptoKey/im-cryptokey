@@ -9,18 +9,42 @@ examples/ckxk-rp-min/
 ├─ middleware.mjs      会话层（R-1）：封条令牌 / cookie 作用域 / 逐请求持有证明 / 错误码映射
 ├─ index.html    浏览器控制台（复制载荷进 im-CryptoKey，粘回传提交）
 ├─ test.mjs      端到端自测：扮演 RP + im-CryptoKey，跑注册→多设备→换钥→撤销（22 项）
-├─ middleware.test.mjs 会话层回归：52 项（含「持有私钥的坏人能做什么、不能做什么」）
+├─ middleware.test.mjs 会话层回归：59 项（含「持有私钥的坏人能做什么、不能做什么」）
 └─ README.md     本文件
 ```
 
 线上可下载包（含 SDK 与类型）：`https://cryptokey.im/ckx/key/sample/ckxk-rp-min.zip`
 
-> **关于这里的会话**：`server.mjs` 里的 `ckxk_demo_session=1` 是一个**故意最简陋**的示例会话——一枚不绑定任何
-> 东西的 cookie，只为让控制台能演示"只有已登录的 RP 会话才允许签发 enroll/revoke 载荷"。
-> 它**不是**生产可用的会话方案：cookie 一旦被中继/窃取，登录后的所有操作都可以被接管，这与 CKX-K 的密码学性质无关
-> （同样的 cookie 在别的方案里也一样弱）。生产集成必须把会话**绑定到钥**（每次请求一次持有证明，见
-> `/ckx/key/assurance.md` 与 W50 ROUND7 的 R-1 讨论）。我们把它留在这里并写明，是因为删掉它会让示例跑不起来，
-> 而"不说明"会让它看起来像推荐做法。
+> **关于这里的会话（v1.9.3 起已换成绑定会话）**：以前的 `ckxk_demo_session=1` 是一枚不绑定任何东西的 cookie，
+> 谁拿到它谁就能签 enroll / revoke。现在 `middleware.mjs` 是这一层的**发布形态**，它做四件事：
+>
+> 1. **令牌由 RP 封条**：cookie 里是 `base64url(token) . seal`，`seal` 是 RP 用**自己的** Ed25519 钥对
+>    `serializeToken(token)` 的签名。客户端把 `gen` / `aal` / `epoch` 改一个字符，封条当场碎
+>    （`CKXK_SESSION_UNVERIFIED`）。
+> 2. **逐请求一份持有证明**：签名字节由 `canonicalProofInput` 唯一决定（方法 + 规范化路径 + **body 原始字节**的哈希 +
+>    ts + nonce + 令牌哈希）。改了金额、换了路径、重放 nonce 都不成立。
+> 3. **令牌一次性**：`jti` 记账 → 一次请求一枚令牌，中间件用 `Set-Cookie` 轮换（保留 `sid/gen/epoch/aal/presid/exp`，
+>    只换 `iat`/`jti`）。**接入方最容易漏的就是把轮换 cookie 丢掉**，那样第二个请求就会撞 `CKXK_DPOP_REPLAY`。
+> 4. **等级门默认开**：`minAal = max(调用方传入, ACTION_MIN_AAL[action])`，未知动作按 1 级。高价值动作在弱档下**拒绝**，
+>    不降级。
+>
+> 示例默认跑在 `demo` 模式（浏览器控制台里没有私钥，签不出证明）：封条照验、证明跳过，并在每个响应上写
+> `x-ckxk-session-bound: no`，启动时也会告警。要验证真正的绑定路径：
+>
+> ```bash
+> CKXK_REQUIRE_PROOF=1 node server.mjs   # 此时控制台的 enroll/revoke 会 401 —— 这是**正确**行为
+> ```
+>
+> 生产接入请把 `demoUnbound` 去掉；`middleware.mjs` 顶部逐条写明了每一处「默认收紧」的理由与可放宽的代价。
+>
+> 三个容易踩的点，都在 `middleware.test.mjs` 里有断言：
+>
+> - **cookie 值不是 JSON**：是 `base64url(token) . seal`。把令牌原文塞进 cookie 会带上 `"` `,` `{`，而 RFC 6265 的
+>   `cookie-octet` 排除这些字符 —— 不同浏览器有的静默改写、有的整枚丢弃，症状是「会话莫名其妙掉」。
+> - **轮换只在 `CKXK_AAL_TOO_LOW` 时发生**：坏证明 / 重放 / 过期一律不换票（否则一枚被偷的 cookie 能靠发假证明续命）。
+>   轮换后的令牌**不带 `seq`**：序号已在仪式里消费过，带上会让「只认严格递增」的存储拒掉下一个请求。
+> - **服务默认只监听 `127.0.0.1`**：demo 模式会签发 `aal=1` 的会话，不该让同一局域网里的人拿到它。
+>   要别的机器访问，显式 `HOST=0.0.0.0`（并自己承担后果）。
 
 > **关于 npm**：SDK **没有发布到 npm**——`npm view @cryptokey/ckxk` 会 404，`@cryptokey/ckxk-server` 从来不存在。
 > 请用站点直出的 ESM `https://cryptokey.im/ckx/key/sdk/ckxk.esm.js`（类型 `ckxk.d.ts`、哈希 `MANIFEST.json`），
@@ -37,7 +61,7 @@ cp sdk/ckxk.esm.js examples/ckxk-rp-min/
 
 cd examples/ckxk-rp-min
 node test.mjs              # 期望：22 项全 PASS（无需网络、无需 App）
-node middleware.test.mjs   # 期望：52 项全 PASS（会话层：封条 / 轮换 / 撤销 / 等级门 / 重放）
+node middleware.test.mjs   # 期望：59 项全 PASS（会话层：封条 / 轮换 / 撤销 / 等级门 / 重放）
 node server.mjs            # → https://app.localhost:8787（首次自动生成自签证书）
 CKXK_REQUIRE_PROOF=1 node server.mjs   # 绑定模式（控制台会 401：浏览器里没有私钥）
 ```

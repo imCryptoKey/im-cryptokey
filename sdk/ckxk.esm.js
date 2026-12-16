@@ -597,8 +597,14 @@ async function verifyProof({
     sigOk = false;
   }
   if (!sigOk) return { ok: false, code: SESSION_ERROR.PROOF_INVALID };
-  if (await stores.seenNonce(request.nonce, token.exp)) return { ok: false, code: SESSION_ERROR.PROOF_REPLAY };
-  if (await stores.seenJti(token.jti, token.exp)) return { ok: false, code: SESSION_ERROR.PROOF_REPLAY };
+  const seenN = await stores.seenNonce(request.nonce, token.exp);
+  if (seenN !== false) {
+    return { ok: false, code: seenN === true ? SESSION_ERROR.PROOF_REPLAY : SESSION_ERROR.UNAVAILABLE };
+  }
+  const seenJ = await stores.seenJti(token.jti, token.exp);
+  if (seenJ !== false) {
+    return { ok: false, code: seenJ === true ? SESSION_ERROR.PROOF_REPLAY : SESSION_ERROR.UNAVAILABLE };
+  }
   const haveAal = Math.min(token.aal, 1);
   const needAal = Math.max(Number(minAal) || 0, minAalFor(action));
   if (!(haveAal >= needAal)) return { ok: false, code: SESSION_ERROR.AAL_TOO_LOW, needAal };

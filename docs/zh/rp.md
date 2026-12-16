@@ -262,6 +262,44 @@ return issueSession(chal.sessionId);
 3. **只信自己存的 `m`**：不要用客户端回传的 `rpId/origin/generation` 重新拼 M 来验签。
 4. **不区分失败原因**：对外统一 `CKXK_ASSERTION_INVALID`，否则等于送对方一个签名 oracle。
 
+### 7.3 会话怎么落地（v1.9.3 起有可直接复制的实现）
+
+`issueSession()` 上面那句话（「签发你原来的会话」）听着简单，落地要决定四件与密码学无关、却能单独毁掉整套方案的事：
+令牌放哪、哪条路由要几级、失败怎么表达、路径怎么规范化。这四件现在有发布形态：
+
+**`examples/ckxk-rp-min/middleware.mjs`**（下载包 `/ckx/key/sample/ckxk-rp-min.zip`，回归 `middleware.test.mjs` 59 项）
+
+```js
+import { createSessions } from './middleware.mjs';
+
+const sessions = createSessions({
+  issuerPrivateKey, issuerPublicKey,        // RP 自己的 Ed25519 钥：给令牌**封条**
+  stores,                                   // accountEpoch / credGeneration / seenNonce / seenJti / acceptAuthSeq
+  resolvePublicKey: (credId) => members.publicKeyOf(credId),   // 撤销后返回 null
+  // demoUnbound 只给示例控制台用；生产不要开
+});
+
+// 仪式验签通过后（§7.2 之后）：把「这次仪式验过的那一把」写进令牌
+res.setHeader('set-cookie', (await sessions.issue({ sid, credId, gen, epoch, aal: 1, presid })).cookie);
+
+// 受保护路由
+const s = await sessions.require(req, { action: 'credential.revoke', proof: req.headers['x-ckxk-proof'] });
+if (!s.ok) return sessions.reject(res, s);   // 稳定机器码 + 正确状态；内部原因只进日志
+for (const [k, v] of Object.entries(s.headers)) res.setHeader(k, v);   // ← 轮换的 set-cookie
+```
+
+四条默认值（放宽必须显式传参）：
+
+| 默认 | 为什么 |
+| --- | --- |
+| 封条令牌：cookie 里是 `tokenStr.seal`，`seal` 由 **RP 钥**签 `serializeToken(token)` | 客户端改 `gen`/`aal`/`epoch` 一个字符，封条就碎（`CKXK_SESSION_UNVERIFIED`）；令牌里的值是**RP 授权的转录**，不是客户端自述 |
+| 逐请求持有证明 + **令牌一次性**（`jti` 记账） | 「一次请求 = 一枚令牌」，中间件用 `Set-Cookie` 轮换（保留 `sid/credId/gen/epoch/aal/presid/exp`，只换 `iat`/`jti`）。**把轮换 cookie 丢掉**是本层最常见的接错法，症状是第二个请求 `CKXK_DPOP_REPLAY` |
+| `minAal = max(调用方传入, ACTION_MIN_AAL[action])`，未知动作按 1 级 | 高价值动作在弱档下**拒绝**，不降级；调用方只能抬高 |
+| cookie 默认 `HttpOnly; Secure; SameSite=Lax; Path=/`，TTL ≤ 900s | 与 §7.2 的「令牌 ≤900s」同一口径 |
+
+被拒的请求也会轮换令牌（`jti`/`nonce` 在等级门之前就记账了），否则用户点错一次就得重新登录。
+合并会话与仪式绑定的完整规范见 `/ckx/key/assurance.md` 与 `docs/ckx/CKX-K-会话与仪式绑定.md`。
+
 ---
 
 ## 8. 换钥 / 撤销（revoke，kind = 0x03）

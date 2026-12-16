@@ -28,6 +28,10 @@ import { createSessions, SESSION_COOKIE } from './middleware.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
+/* 默认只绑回环。起因：审计指出「demo 模式 = 无证明签 AAL=1」，而 `listen(PORT)` 默认绑 0.0.0.0 ——
+   同一局域网里任何人都能拿到一份可签发 enroll/revoke 载荷的会话。`app.localhost` 本来就解析到 127.0.0.1，
+   所以限制回环对「本机演示 + 真机扫码」没有任何损失；要放开必须显式 `HOST=0.0.0.0`。 */
+const HOST = process.env.HOST || '127.0.0.1';
 const RP_ID = process.env.RPD || 'app.localhost';
 const INSECURE_LOCAL = process.argv.includes('--insecure-local');
 const SCHEME = INSECURE_LOCAL ? 'http' : 'https';
@@ -104,9 +108,21 @@ const sessionKeys = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
    生产请换 KV/D1，并注意两件事：① `seenNonce`/`seenJti` 要能真去重；② `accountEpoch` 必须**显式返回 0**
    给新账号，返回 undefined = 全部拒绝（fail-closed，故意的）。 */
 const sessionStores = (() => {
-  const nonces = new Set();
-  const jtis = new Set();
+  /* `Map<值, 过期秒>`：示例也要有回收，否则一个长跑的进程会把「用过的 nonce」攒成内存泄漏。 */
+  const nonces = new Map();
+  const jtis = new Map();
   const seqs = new Map();
+  const prune = (m, expSec) => {
+    if (m.size < 2000) return;
+    const cutoff = Math.floor(Date.now() / 1000);
+    for (const [k, exp] of m) if (exp <= cutoff) m.delete(k);
+  };
+  const seen = (m, key, expSec) => {
+    prune(m, expSec);
+    if (m.has(key)) return true;
+    m.set(key, expSec);
+    return false;
+  };
   return {
     accountEpoch: async () => rp.accountEpoch(),
     credGeneration: async (credId) => {
@@ -119,8 +135,8 @@ const sessionStores = (() => {
       seqs.set(credId, seq);
       return true;
     },
-    seenNonce: async (n) => (nonces.has(n) ? true : (nonces.add(n), false)),
-    seenJti: async (j) => (jtis.has(j) ? true : (jtis.add(j), false)),
+    seenNonce: async (n, exp) => seen(nonces, n, exp),
+    seenJti: async (j, exp) => seen(jtis, j, exp),
   };
 })();
 
@@ -139,6 +155,7 @@ const sessions = createSessions({
  * `credential.enroll` / `credential.revoke` 在等级表里都是 1 级（高价值），所以还额外要求 aal=1。
  */
 async function requireSession(req, res, action) {
+  /* `req.body` 必须是**原始字符串**（见 readRaw 的注释）：调用方在解析 JSON 之前就把它放好了。 */
   const out = await sessions.require(req, { action, proof: req.headers['x-ckxk-proof'] });
   if (!out.ok) { sessions.reject(res, out); return null; }
   /* 轮换（`set-cookie`）必须真的回给客户端，否则下一次请求会撞 `jti` 一次性 —— 这是「一次一令牌」
@@ -147,11 +164,19 @@ async function requireSession(req, res, action) {
   return out;
 }
 
-const readJson = (req) => new Promise((resolve) => {
+/**
+ * 读**原始**正文（读一次）。
+ *
+ * 为什么必须留着原始字符串：持有证明签的是 `sha256(body)` 的字节，不是「解析后再序列化」的结果。
+ * 先 `JSON.parse` 再拿对象去拼签名输入，等于给空 body 签名（两者 JSON 文本不同），
+ * 于是「证明绑定了这次请求的正文」这句话就不成立 —— 审计当场抓到的一条，这里按字节传下去。
+ */
+const readRaw = (req) => new Promise((resolve) => {
   let raw = '';
   req.on('data', (c) => { raw += c; if (raw.length > 64 * 1024) req.destroy(); });
-  req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch { resolve(null); } });
+  req.on('end', () => resolve(raw));
 });
+const parseJson = (raw) => { try { return JSON.parse(raw || '{}'); } catch { return null; } };
 
 const page = () => fs.readFileSync(path.join(here, 'index.html'));
 
@@ -207,7 +232,9 @@ const handler = async (req, res) => {
 
     // 出载荷：{action:'pair'|'enroll'|'login'|'revoke'}
     if (req.method === 'POST' && pathname === '/api/payload') {
-      const body = await readJson(req);
+      const raw = await readRaw(req);
+      req.body = raw; /* 验签要用**同一份字节**，所以先落在这里，再解析成对象 */
+      const body = parseJson(raw);
       if (!body) return json(res, { ok: false, code: 'BAD_JSON' }, 400);
       const action = String(body.action || '');
 
@@ -241,7 +268,9 @@ const handler = async (req, res) => {
 
     // 收回传：{resp:{...}}（im-CryptoKey 里复制的整段 JSON）
     if (req.method === 'POST' && ['/api/enroll', '/api/login', '/api/revoke'].includes(pathname)) {
-      const body = await readJson(req);
+      const raw = await readRaw(req);
+      req.body = raw;
+      const body = parseJson(raw);
       const resp = body && (body.resp || body);
       if (!resp || typeof resp !== 'object') return json(res, { ok: false, code: 'BAD_JSON' }, 400);
 
@@ -279,8 +308,8 @@ if (INSECURE_LOCAL) {
   }, handler);
 }
 
-server.listen(PORT, async () => {
-  console.log(`ckxk-rp-min  ${ORIGIN}`);
+server.listen(PORT, HOST, async () => {
+  console.log(`ckxk-rp-min  ${ORIGIN}  （监听 ${HOST}:${PORT}）`);
   if (!INSECURE_LOCAL) console.log('  ⚠️  自签证书：浏览器首次会提示不受信任，接受一次即可（仅本机）。');
   console.log(`  RP 指纹：${await rp.fingerprint()}   （让用户与 im-CryptoKey 里显示的值核对）`);
   console.log(`  rpId=${RP_ID}  origin=${ORIGIN}（载荷、M、信封三处逐字符相同）`);

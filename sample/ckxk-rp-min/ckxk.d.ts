@@ -100,7 +100,11 @@ export declare class CkxkError extends Error {
 export declare const SESSION_TOKEN_SCHEMA: 'ckxk-session/1';
 export declare const PROOF_VERSION: 'ckxk-dpop/1';
 export declare const SESSION_ERROR: Readonly<Record<string, string>>;
-export declare const ERROR_LAYER: Readonly<Record<string, 'rp' | 'keyer' | 'shared'>>;
+/** 码表分两层：verifyProof 只会返回 thisLayer 里的码；rpLayer 由 RP 的 HTTP 层产生。 */
+export declare const ERROR_LAYER: Readonly<{
+  thisLayer: Readonly<Record<string, string>>;
+  rpLayer: Readonly<Record<string, string>>;
+}>;
 export declare const ACTION_MIN_AAL: Readonly<Record<string, 0 | 1>>;
 export declare const TOKEN_FIELDS: ReadonlyArray<string>;
 export declare function minAalFor(action: string): 0 | 1;

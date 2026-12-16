@@ -28,7 +28,7 @@ that are *not* cryptography and that each can sink the whole scheme on their own
    fail at random).
 
 `examples/ckxk-rp-min/middleware.mjs` now makes all four defaults explicit, and `middleware.test.mjs` exercises them
-with 52 assertions — including the adversarial half, because that is where a session-binding scheme either holds or
+with 59 assertions — including the adversarial half, because that is where a session-binding scheme either holds or
 does not:
 
 | the attacker holds the device private key | result |
@@ -53,13 +53,28 @@ The SDK bundle now exports the session layer too (`verifyProof`, `serializeToken
 suite, so an integrator importing the published ESM could not reach the very function the middleware calls. Internal
 helpers (`b64u` / `unb64u`) remain unexported.
 
+Three of the defects in this layer were found by an independent read-only audit **before** release, and are recorded
+here because they are the kind that a demo hides:
+
+| what the audit found | why it matters | fix |
+| --- | --- | --- |
+| the demo server signed a session with `aal: 1` and listened on `0.0.0.0` | anyone on the same network could obtain a session allowed to mint enroll/revoke payloads | the server binds `127.0.0.1` by default (`HOST=0.0.0.0` is explicit opt-in); `app.localhost` resolves to loopback anyway, so nothing is lost |
+| the request body was parsed before it was verified, so the proof covered an **empty** body | "the proof is bound to this request" was not true for the payload routes | the raw bytes are read once and passed to both the verifier and the parser |
+| a rejected request rotated the token | a stolen cookie could be kept alive by repeatedly sending bad proofs | rotation now happens only on `CKXK_AAL_TOO_LOW`, where the proof itself already verified |
+
+Two more came out of the same review and are worth stating because they are easy to get wrong in any copy of this layer:
+the cookie value is now `base64url(token) . seal` (a raw JSON token contains `"` `,` `{`, which RFC 6265 excludes —
+browsers differ in whether they drop or rewrite such a value, and the failure looks like "the session randomly
+disappears"), and a rotated token no longer carries `seq` (the sequence number is already consumed, so a strict
+"increasing only" store would reject the next request).
+
 One more thing was fixed on the deploy side, because this release was the first to change the SDK bytes since the
 incident below: the live probes used to run **before** the edge cache was purged. The new SDK files were live, but
 `/ckx/key/sdk/MANIFEST.json` was still last deployment's copy at the edge, so the check compared new bytes against an
 old manifest and failed the deploy. That is the same lesson as v1.9.2 in a different place: a probe runs against the
 cache, not against the code, unless you clear the cache first. The purge now happens before every live probe.
 
-The downloadable sample (`/ckx/key/sample/ckxk-rp-min.zip`) ships the middleware, its 52 assertions and the demo server
+The downloadable sample (`/ckx/key/sample/ckxk-rp-min.zip`) ships the middleware, its 59 assertions and the demo server
 that uses it. The demo runs in `demo` mode by default (a browser console has no private key, so it cannot produce a
 holder proof): the seal is still verified, the proof is skipped, and every response carries
 `x-ckxk-session-bound: no` plus a startup warning. `CKXK_REQUIRE_PROOF=1 node server.mjs` switches to the real path —
