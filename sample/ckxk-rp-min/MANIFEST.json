@@ -2,7 +2,7 @@
   "name": "@cryptokey/ckxk",
   "version": "0.1.0",
   "protoVer": 4,
-  "builtAt": "2026-12-15T17:26:20.266Z",
+  "builtAt": "2026-12-16T02:16:27.845Z",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=20"

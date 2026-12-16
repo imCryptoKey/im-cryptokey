@@ -14,6 +14,20 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-15 — v1.8.0: `/pair` ships, and the new-vault default tier was unbuildable
+
+Two entries, both found while adding a browser test rather than by reading the code.
+
+| finding | before | now |
+| --- | --- | --- |
+| creating a vault with the strongest tier was impossible on a fresh device | the create path asked the platform authenticator for a PRF output **before** any credential existed on the device; the request answered `not-enrolled`, which surfaced as "platform authenticator unavailable" — so on a phone whose authenticator works perfectly, the default tier could not be created at all (worse than falling back, because nothing is created and the reason given is wrong) | the create path first ensures a platform credential, then takes the assertion. A gate now clicks through all three tiers in a real browser: platform available ⇒ container **v3** with `anchor=platform`; platform refused by the user ⇒ **zero bytes written** (never a silent downgrade to the password tier); password tier reachable only by an explicit choice |
+| "no silent weak tier" was asserted by grepping the source | the check looked for the UI strings and the button attribute, so it stayed green while the behaviour above was broken | behavioural gate `the implementation` (15 assertions) runs on every deploy |
+
+The new page `https://cryptokey.im/pair` (phone → computer transfer, signalling by aibox.im) is covered by
+`the implementation` (71 assertions) and `the implementation`. The CSP gate reads the
+**built** `dist/index.html`, not the source template: the source copy is replaced wholesale by the build plugin, so
+checking it would have been a check of dead code.
+
 ## 2026-12-15 — v1.7.5: the enumeration covered two directories, not the site
 
 Third independent pass, this time against v1.7.4. It passed the core checks — 135/135 live artifacts byte-identical,
