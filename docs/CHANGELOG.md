@@ -14,6 +14,57 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-17 — v1.9.3: the session layer is now something you can copy, not just read about
+
+Our integration doc listed one row as *not published*: the RP middleware — the HTTP layer, the cookie scope and the
+error-code mapping around the byte-level `session.js`. Everything below the HTTP layer was published and tested
+(proof inputs, token shape, path normalisation, AAL table), but an integrator still had to invent the four decisions
+that are *not* cryptography and that each can sink the whole scheme on their own:
+
+1. **where the token lives** (cookie scope, `HttpOnly`, `SameSite`, `Secure`, TTL);
+2. **which route needs which assurance level**;
+3. **how a failure is expressed** (one stable machine code, the right status, no internal reason in the body);
+4. **how a path is normalised** before it is signed (`/x?y=1` and `/x/` must sign the same bytes, or valid requests
+   fail at random).
+
+`examples/ckxk-rp-min/middleware.mjs` now makes all four defaults explicit, and `middleware.test.mjs` exercises them
+with 52 assertions — including the adversarial half, because that is where a session-binding scheme either holds or
+does not:
+
+| the attacker holds the device private key | result |
+| --- | --- |
+| edits `gen` / `aal` / `epoch` inside the cookie token | `CKXK_SESSION_UNVERIFIED` — the RP seal covers `serializeToken(token)`, so any edit breaks it |
+| replaces the seal | same code; the seal is signed by the RP key, not the device key |
+| replays a token issued by a different RP | rejected; each RP verifies with its own public key |
+| re-signs the same request for a different path, method, or body | rejected; the signed input hashes all three |
+| replays a nonce, or reuses a token (`jti`) | rejected; both are one-shot |
+| uses a 0-assurance token for a high-value action | `CKXK_AAL_TOO_LOW` (403) — the table is in the module, the caller can only raise it |
+| waits out the epoch, the key generation, or the TTL | `CKXK_EPOCH_STALE` / `CKXK_GENERATION_STALE` / `CKXK_TOKEN_EXPIRED` |
+
+One consequence surprised us while writing it, so it is stated plainly instead of hidden: **a token is single-use.**
+`jti` is one of the replay counters, so "one request = one token". The middleware rotates the cookie on every response
+(keeping `sid`, `credId`, `gen`, `epoch`, `aal`, `presid` and the original `exp`, changing only `iat` and `jti`), and
+it also rotates after a *rejected* request so that a user who hits one wrong button is not logged out. If you drop the
+rotation `Set-Cookie`, the second request fails with `CKXK_DPOP_REPLAY` — the most likely integration mistake in this
+layer, which is why it is written here rather than discovered later.
+
+The SDK bundle now exports the session layer too (`verifyProof`, `serializeToken`, `canonicalPath`, `SESSION_ERROR`,
+`ACTION_MIN_AAL`, …). Before this, `session.js` was only reachable by cloning the repository or through the verification
+suite, so an integrator importing the published ESM could not reach the very function the middleware calls. Internal
+helpers (`b64u` / `unb64u`) remain unexported.
+
+One more thing was fixed on the deploy side, because this release was the first to change the SDK bytes since the
+incident below: the live probes used to run **before** the edge cache was purged. The new SDK files were live, but
+`/ckx/key/sdk/MANIFEST.json` was still last deployment's copy at the edge, so the check compared new bytes against an
+old manifest and failed the deploy. That is the same lesson as v1.9.2 in a different place: a probe runs against the
+cache, not against the code, unless you clear the cache first. The purge now happens before every live probe.
+
+The downloadable sample (`/ckx/key/sample/ckxk-rp-min.zip`) ships the middleware, its 52 assertions and the demo server
+that uses it. The demo runs in `demo` mode by default (a browser console has no private key, so it cannot produce a
+holder proof): the seal is still verified, the proof is skipped, and every response carries
+`x-ckxk-session-bound: no` plus a startup warning. `CKXK_REQUIRE_PROOF=1 node server.mjs` switches to the real path —
+where the console's enroll/revoke calls correctly return 401.
+
 ## 2026-12-16 — v1.9.2: a missing build artifact used to look like a broken site
 
 A user opened the phone page minutes after a deploy and got:

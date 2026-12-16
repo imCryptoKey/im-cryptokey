@@ -18,7 +18,7 @@
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
-  buildM, signEnvelope, verifyAssertion, verifyEnrollment, publicKeyFingerprint, importPrivateKeyPkcs8,
+  buildM, signEnvelope, verifyAssertion, verifyEnrollment, publicKeyFingerprint, importPrivateKeyPkcs8, importPublicKey,
 } from './ckxk.esm.js';
 
 export const PROTO_VER = 4;
@@ -297,6 +297,21 @@ export async function createRp({ rpId, origin, label = 'ckxk-rp-min', log = () =
     return chal;
   }
 
+  /* ----------------------------------------------------- 会话层（middleware.mjs）需要的两个口子 */
+
+  /** credId → 公钥（只认 status==='active' 的成员；撤销/换钥后立刻返回 null）。 */
+  const memberPublicKey = async (credId) => {
+    const c = creds.get(String(credId || ''));
+    if (!c || c.status !== 'active') return null;
+    return importPublicKey(c.pub);
+  };
+  /** 账号级围栏世代：成员变化即 +1（改密码、其它设备退出同口径）。 */
+  const accountEpoch = () => account.acctGeneration;
+  /** 成员表快照（给示例控制台用；不含信封/挑战）。 */
+  const memberList = () => [...creds.values()].map((c) => ({
+    credId: c.credId, generation: c.generation, status: c.status,
+  }));
+
   /* ------------------------------------------------------------ 状态 */
 
   const state = () => ({
@@ -313,7 +328,7 @@ export async function createRp({ rpId, origin, label = 'ckxk-rp-min', log = () =
     enrollPayload, submitEnroll,
     loginPayload, submitLogin,
     revokePayload, submitRevoke,
-    state,
+    state, memberPublicKey, accountEpoch, memberList,
     // 供自测使用
     _priv: rpPriv, _pubRaw: pubRaw,
   };

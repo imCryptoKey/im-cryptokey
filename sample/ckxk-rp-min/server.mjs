@@ -24,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRp } from './rp.mjs';
 import { assertOrigin } from './ckxk.esm.js';
+import { createSessions, SESSION_COOKIE } from './middleware.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -80,9 +81,71 @@ const json = (res, body, status = 200) => {
   res.end(text);
 };
 
-/** 演示用「已登录会话」：只有这里签发的 cookie 才能出 enroll/revoke 载荷（模拟你的强认证会话）。 */
-const SESSION_COOKIE = 'ckxk_demo_session';
-const hasSession = (req) => (req.headers.cookie || '').split(';').some((c) => c.trim() === `${SESSION_COOKIE}=1`);
+/* ------------------------------------------------------------------ 会话层（R-1）
+ *
+ * 以前这里是一枚 `ckxk_demo_session=1` 的裸 cookie —— 谁拿到它就能签 enroll / revoke 载荷。
+ * 现在换成本仓库发布的中间件（`middleware.mjs`）：令牌由 RP 用**自己的** Ed25519 钥封条，
+ * 每次请求一次性（`jti`），并且逐请求要求一份**持有证明**。
+ *
+ * 但浏览器控制台里**没有私钥**（私钥在 im-CryptoKey 里），签不出持有证明。所以这个示例默认跑在
+ * `demo` 模式：封条照样验，证明跳过，并在每个响应上写 `x-ckxk-session-bound: no` + 启动时告警。
+ * 想验证真正的绑定路径：
+ *
+ *     CKXK_REQUIRE_PROOF=1 node server.mjs      # 此时控制台的 enroll/revoke 会 401（这是**正确**行为）
+ *
+ * 生产接入请照 `middleware.mjs` 顶部的注释把 `demoUnbound` 去掉 —— 它旁边那句「别静默」就是为此写的。
+ */
+const REQUIRE_PROOF = process.env.CKXK_REQUIRE_PROOF === '1';
+
+/* RP 的会话签名钥：进程内生成（重启后旧 cookie 全失效 —— 示例够用；生产请持久化并轮换）。 */
+const sessionKeys = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+
+/* 内存 stores：契约见 middleware.mjs / session.js。
+   生产请换 KV/D1，并注意两件事：① `seenNonce`/`seenJti` 要能真去重；② `accountEpoch` 必须**显式返回 0**
+   给新账号，返回 undefined = 全部拒绝（fail-closed，故意的）。 */
+const sessionStores = (() => {
+  const nonces = new Set();
+  const jtis = new Set();
+  const seqs = new Map();
+  return {
+    accountEpoch: async () => rp.accountEpoch(),
+    credGeneration: async (credId) => {
+      const m = rp.memberList().find((x) => x.credId === credId && x.status === 'active');
+      return m ? m.generation : undefined; /* undefined = 已撤销 → GENERATION_STALE */
+    },
+    acceptAuthSeq: async (credId, seq) => {
+      const last = seqs.get(credId) || 0;
+      if (!(seq > last)) return false;
+      seqs.set(credId, seq);
+      return true;
+    },
+    seenNonce: async (n) => (nonces.has(n) ? true : (nonces.add(n), false)),
+    seenJti: async (j) => (jtis.has(j) ? true : (jtis.add(j), false)),
+  };
+})();
+
+const sessions = createSessions({
+  issuerPrivateKey: sessionKeys.privateKey,
+  issuerPublicKey: sessionKeys.publicKey,
+  stores: sessionStores,
+  resolvePublicKey: (credId) => rp.memberPublicKey(credId),
+  demoUnbound: !REQUIRE_PROOF,
+  secure: !INSECURE_LOCAL,
+  log: (m) => console.warn(`[ckxk-rp-min][session] ${m}`),
+});
+
+/**
+ * 需要「已登录」的动作：口令换成**动作等级 + 持有证明**。
+ * `credential.enroll` / `credential.revoke` 在等级表里都是 1 级（高价值），所以还额外要求 aal=1。
+ */
+async function requireSession(req, res, action) {
+  const out = await sessions.require(req, { action, proof: req.headers['x-ckxk-proof'] });
+  if (!out.ok) { sessions.reject(res, out); return null; }
+  /* 轮换（`set-cookie`）必须真的回给客户端，否则下一次请求会撞 `jti` 一次性 —— 这是「一次一令牌」
+     语义下最容易漏的一步：验过了、也算对了，但客户端手里还是旧票。 */
+  for (const [k, v] of Object.entries(out.headers || {})) res.setHeader(k, v);
+  return out;
+}
 
 const readJson = (req) => new Promise((resolve) => {
   let raw = '';
@@ -113,14 +176,33 @@ const handler = async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/state') return json(res, rp.state());
 
-    // 建立演示会话（生产环境 = 用户用密码/2FA 真正登录）
+    // 建立会话（生产环境 = 用户用密码 / 2FA / 平台认证器真正登录之后，由**服务端**签发）
     if (req.method === 'POST' && pathname === '/api/session') {
+      const first = rp.memberList().find((m) => m.status === 'active');
+      const issued = await sessions.issue({
+        sid: 'demo-account',
+        /* 演示登录取「最近加的那把」；真机上这里必须是**这次仪式验过的那一把** */
+        credId: first ? first.credId : 'no-credential',
+        gen: first ? first.generation : 1,
+        epoch: rp.accountEpoch(),
+        aal: 1,
+        presid: '',
+      });
+      const body = JSON.stringify({
+        ok: true,
+        note: REQUIRE_PROOF
+          ? 'session issued：接下来每个请求都要带持有证明（x-ckxk-proof）'
+          : 'demo session：令牌已封条，但本模式不要求持有证明（x-ckxk-session-bound: no）',
+        bound: REQUIRE_PROOF,
+      });
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
-        'set-cookie': `${SESSION_COOKIE}=1; Path=/; SameSite=Lax; HttpOnly`,
+        'set-cookie': issued.cookie,
         'cache-control': 'no-store',
+        'content-length': Buffer.byteLength(body),
+        'x-ckxk-session-bound': REQUIRE_PROOF ? 'yes' : 'no',
       });
-      return res.end(JSON.stringify({ ok: true, note: 'demo session（生产 = 密码 + 2FA）' }));
+      return res.end(body);
     }
 
     // 出载荷：{action:'pair'|'enroll'|'login'|'revoke'}
@@ -132,8 +214,9 @@ const handler = async (req, res) => {
       if (action === 'pair') return json(res, { ok: true, payload: await rp.pairPayload() });
 
       if (action === 'enroll') {
-        // 注册必须发生在**已强认证的会话**内：没有会话就不给载荷
-        if (!hasSession(req)) return json(res, { ok: false, code: 'AUTH_REQUIRED' }, 403);
+        // 注册必须发生在**已强认证的会话**内：会话层不过就不给载荷
+        const sEnroll = await requireSession(req, res, 'credential.enroll');
+        if (!sEnroll) return undefined;
         // body.replaces：换「本机这把」时点名要撤的旧 credId；省略 = 加一台新设备
         const p = await rp.enrollPayload(body.replaces ? { replaces: String(body.replaces) } : {});
         if (!p.ok) return json(res, p, p.code === 'CKXK_TOO_MANY_CREDS' ? 409 : 404);
@@ -147,7 +230,8 @@ const handler = async (req, res) => {
       }
 
       if (action === 'revoke') {
-        if (!hasSession(req)) return json(res, { ok: false, code: 'AUTH_REQUIRED' }, 403);
+        const sRevoke = await requireSession(req, res, 'credential.revoke');
+        if (!sRevoke) return undefined;
         const p = await rp.revokePayload({ credId: body.credId });
         return json(res, p.ok ? { ok: true, payload: p.payload } : p, p.ok ? 200 : 404);
       }
@@ -201,4 +285,10 @@ server.listen(PORT, async () => {
   console.log(`  RP 指纹：${await rp.fingerprint()}   （让用户与 im-CryptoKey 里显示的值核对）`);
   console.log(`  rpId=${RP_ID}  origin=${ORIGIN}（载荷、M、信封三处逐字符相同）`);
   console.log('  注意：示例用内存表，重启即清空；生产请换成数据库 + 原子认领。');
+  if (REQUIRE_PROOF) {
+    console.log('  会话模式：bound（每个受保护请求都要 x-ckxk-proof；控制台里没有私钥 → enroll/revoke 会 401，属正确行为）');
+  } else {
+    console.warn('  ⚠️  会话模式：demo（令牌有封条，但**不要求**持有证明，响应头 x-ckxk-session-bound: no）');
+    console.warn('  ⚠️  要验证真正的绑定路径：CKXK_REQUIRE_PROOF=1 node server.mjs');
+  }
 });

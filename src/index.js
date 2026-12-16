@@ -358,3 +358,32 @@ export {
   encodeBridgeResponse,
   acceptBridgeMessage,
 } from './uvbridge.js';
+
+/* ------------------------------------------------------------------ R-1 / R-2：会话绑定与会话层
+ *
+ * 从 v1.9.3 起 `session.js` 也**随站点直出 SDK 发布**（以前只在仓库与校验套件里）。
+ * 原因很实在：`examples/ckxk-rp-min/middleware.mjs` 是给接入方直接复制的一层，
+ * 它必须 import 得到 `verifyProof` / `serializeToken` / `canonicalPath`，
+ * 否则接入方只能自己重写一遍字节层 —— 而「自己重写一遍字节层」正是这条链上最常见的漂移来源。
+ *
+ * 仍然**不**导出内部工具：`b64u` / `unb64u` 留在模块内（导出面白名单见 `test-rp-session.mjs` T-13）。
+ */
+export {
+  SESSION_TOKEN_SCHEMA,
+  PROOF_VERSION,
+  SESSION_ERROR,
+  ERROR_LAYER,
+  ACTION_MIN_AAL,
+  TOKEN_FIELDS,
+  minAalFor,
+  canonicalPath,
+  canonicalProofInput,
+  serializeToken,
+  checkTokenShape,
+  verifyProof,
+  ceremonyChallenge,
+  newPresid,
+  sha256Hex,
+  encodeBase64url,
+  decodeBase64url,
+} from './session.js';

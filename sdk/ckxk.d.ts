@@ -93,3 +93,38 @@ export declare class CkxkError extends Error {
   code: string;
   constructor(code: string, message?: string);
 }
+
+/* ------------------------------------------------------------------ R-1 / R-2：会话绑定（session.js）
+ * 与服务端同一份字节实现：签名字节、令牌形态、路径规范化、等级表都由这里说了算。
+ */
+export declare const SESSION_TOKEN_SCHEMA: 'ckxk-session/1';
+export declare const PROOF_VERSION: 'ckxk-dpop/1';
+export declare const SESSION_ERROR: Readonly<Record<string, string>>;
+export declare const ERROR_LAYER: Readonly<Record<string, 'rp' | 'keyer' | 'shared'>>;
+export declare const ACTION_MIN_AAL: Readonly<Record<string, 0 | 1>>;
+export declare const TOKEN_FIELDS: ReadonlyArray<string>;
+export declare function minAalFor(action: string): 0 | 1;
+export declare function canonicalPath(pathname: string): string;
+export declare function serializeToken(token: Record<string, unknown>): string;
+export declare function checkTokenShape(token: Record<string, unknown>, opts?: { now?: number }): string | null;
+export declare function canonicalProofInput(args: {
+  method: string; path: string; body?: string; ts: number; nonce: string; token: string | Record<string, unknown>;
+}): Promise<string>;
+export declare function verifyProof(args: {
+  publicKey?: CryptoKey;
+  issuerPublicKey?: CryptoKey;
+  tokenSeal?: string;
+  proof?: string;
+  token: Record<string, unknown>;
+  request?: { method: string; path: string; body?: string; ts: number; nonce: string; tokenRaw?: string };
+  stores: Record<string, unknown>;
+  now?: number;
+  skewSeconds?: number;
+  minAal?: 0 | 1;
+  action?: string;
+}): Promise<{ ok: true; aal: 0 | 1; needAal: 0 | 1; action: string } | { ok: false; code: string; needAal?: 0 | 1 }>;
+export declare function ceremonyChallenge(args: { sid: string; txDigest: string; presid: string }): Promise<string>;
+export declare function newPresid(): string;
+export declare function sha256Hex(bytes: Bytes | string): Promise<string>;
+export declare function encodeBase64url(bytes: Bytes): string;
+export declare function decodeBase64url(text: string): Uint8Array;

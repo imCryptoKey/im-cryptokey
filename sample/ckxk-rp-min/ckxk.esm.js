@@ -420,12 +420,206 @@ function acceptBridgeMessage(event, expectedOrigin) {
   return d;
 }
 
+// the implementation
+var SESSION_TOKEN_SCHEMA = "ckxk-session/1";
+var PROOF_VERSION = "ckxk-dpop/1";
+var THIS_LAYER_CODES = Object.freeze({
+  TOKEN_INVALID: "CKXK_SESSION_INVALID",
+  TOKEN_UNVERIFIED: "CKXK_SESSION_UNVERIFIED",
+  TOKEN_EXPIRED: "CKXK_SESSION_EXPIRED",
+  PROOF_INVALID: "CKXK_DPOP_INVALID",
+  PROOF_REPLAY: "CKXK_DPOP_REPLAY",
+  PROOF_TS_SKEW: "CKXK_DPOP_TS_SKEW",
+  EPOCH_STALE: "CKXK_STALE_EPOCH",
+  GENERATION_STALE: "CKXK_STALE_GENERATION",
+  AUTH_SEQ_STALE: "CKXK_STALE_AUTH_SEQ",
+  AAL_TOO_LOW: "CKXK_AAL_TOO_LOW",
+  UNAVAILABLE: "CKXK_SESSION_UNAVAILABLE"
+});
+var RP_LAYER_CODES = Object.freeze({
+  TOKEN_MISSING: "CKXK_SESSION_REQUIRED",
+  PRESID_MISMATCH: "CKXK_PRESID_MISMATCH"
+});
+var SESSION_ERROR = Object.freeze({ ...RP_LAYER_CODES, ...THIS_LAYER_CODES });
+var ERROR_LAYER = Object.freeze({
+  thisLayer: THIS_LAYER_CODES,
+  rpLayer: RP_LAYER_CODES
+});
+var ACTION_MIN_AAL = Object.freeze(
+  Object.assign(/* @__PURE__ */ Object.create(null), {
+    session: 0,
+    "session.read": 0,
+    "vault.read": 0,
+    "vault.write": 0,
+    "vault.export": 1,
+    "credential.enroll": 1,
+    "credential.revoke": 1,
+    "device.add": 1,
+    "device.remove": 1,
+    "delegation.issue": 1,
+    "source.disconnect": 1,
+    payout: 1,
+    "backup.export": 1
+  })
+);
+function minAalFor(action) {
+  const key = String(action ?? "session");
+  return Object.prototype.hasOwnProperty.call(ACTION_MIN_AAL, key) ? ACTION_MIN_AAL[key] : 1;
+}
+var enc = new TextEncoder();
+var b64u2 = (buf) => {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+var unb64u2 = (s) => {
+  const t = String(s).replace(/-/g, "+").replace(/_/g, "/");
+  const pad = t.length % 4 === 0 ? "" : "=".repeat(4 - t.length % 4);
+  const bin = atob(t + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+};
+async function sha256Hex(bytes) {
+  const buf = bytes instanceof Uint8Array ? bytes : enc.encode(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function canonicalPath(pathname) {
+  let p = String(pathname || "/");
+  const q = p.indexOf("?");
+  if (q >= 0) p = p.slice(0, q);
+  const h = p.indexOf("#");
+  if (h >= 0) p = p.slice(0, h);
+  if (p.length > 1 && p.endsWith("/")) p = p.replace(/\/+$/, "");
+  return p || "/";
+}
+async function canonicalProofInput({ method, path, body, ts, nonce, token }) {
+  const bodyHash = await sha256Hex(body === void 0 || body === null ? "" : body);
+  const tokenHash = await sha256Hex(typeof token === "string" ? token : JSON.stringify(token));
+  const lines = [
+    PROOF_VERSION,
+    String(method || "GET").toUpperCase(),
+    canonicalPath(path),
+    bodyHash,
+    String(ts),
+    String(nonce),
+    tokenHash
+  ];
+  return lines.join("\n");
+}
+function serializeToken(token) {
+  const clean = {};
+  for (const k of TOKEN_FIELDS) if (token[k] !== void 0) clean[k] = token[k];
+  const extra = Object.keys(token).filter((k) => !TOKEN_FIELDS.includes(k));
+  if (extra.length) throw new Error(`\u4F1A\u8BDD\u4EE4\u724C\u542B\u672A\u767B\u8BB0\u5B57\u6BB5\uFF1A${extra.join(",")}`);
+  return JSON.stringify(clean);
+}
+var TOKEN_FIELDS = Object.freeze(["v", "sid", "credId", "gen", "seq", "epoch", "aal", "presid", "iat", "exp", "jti"]);
+function checkTokenShape(token, { now = Date.now() } = {}) {
+  if (!token || typeof token !== "object") return SESSION_ERROR.TOKEN_INVALID;
+  if (Object.keys(token).some((k) => !TOKEN_FIELDS.includes(k))) return SESSION_ERROR.TOKEN_INVALID;
+  if (token.epoch !== void 0 && (!Number.isInteger(token.epoch) || token.epoch < 0)) return SESSION_ERROR.TOKEN_INVALID;
+  if (token.seq !== void 0 && (!Number.isInteger(token.seq) || token.seq < 1)) return SESSION_ERROR.TOKEN_INVALID;
+  if (token.v !== SESSION_TOKEN_SCHEMA) return SESSION_ERROR.TOKEN_INVALID;
+  for (const f2 of ["sid", "credId", "jti"]) if (typeof token[f2] !== "string" || !token[f2]) return SESSION_ERROR.TOKEN_INVALID;
+  if (!Number.isInteger(token.gen) || token.gen < 1) return SESSION_ERROR.TOKEN_INVALID;
+  if (!Number.isInteger(token.aal) || token.aal < 0 || token.aal > 1) return SESSION_ERROR.TOKEN_INVALID;
+  if (!Number.isInteger(token.iat) || !Number.isInteger(token.exp)) return SESSION_ERROR.TOKEN_INVALID;
+  if (now > token.exp * 1e3) return SESSION_ERROR.TOKEN_EXPIRED;
+  const ttl = token.exp - token.iat;
+  if (ttl <= 0 || ttl > 900) return SESSION_ERROR.TOKEN_INVALID;
+  return null;
+}
+async function verifyProof({
+  publicKey,
+  issuerPublicKey,
+  tokenSeal,
+  proof,
+  request,
+  token,
+  stores,
+  now = Date.now(),
+  skewSeconds = 30,
+  minAal = 0,
+  action = "session"
+}) {
+  const shape = checkTokenShape(token, { now });
+  if (shape) return { ok: false, code: shape };
+  const tokenStr = request && request.tokenRaw !== void 0 ? request.tokenRaw : serializeToken(token);
+  if (tokenStr !== serializeToken(token)) return { ok: false, code: SESSION_ERROR.TOKEN_INVALID };
+  let issued = false;
+  if (issuerPublicKey) {
+    if (typeof tokenSeal !== "string" || !tokenSeal) return { ok: false, code: SESSION_ERROR.TOKEN_UNVERIFIED };
+    try {
+      issued = await crypto.subtle.verify({ name: "Ed25519" }, issuerPublicKey, unb64u2(tokenSeal), enc.encode(tokenStr));
+    } catch {
+      issued = false;
+    }
+  } else if (typeof (stores && stores.issuedTokenHash) === "function") {
+    issued = await stores.issuedTokenHash(await sha256Hex(tokenStr)) === true;
+  }
+  if (!issued) return { ok: false, code: SESSION_ERROR.TOKEN_UNVERIFIED };
+  if (!proof || typeof proof !== "string") return { ok: false, code: SESSION_ERROR.PROOF_INVALID };
+  const skew = Math.abs(Math.floor(now / 1e3) - Number(request.ts));
+  if (!Number.isFinite(skew) || skew > skewSeconds) return { ok: false, code: SESSION_ERROR.PROOF_TS_SKEW };
+  if (typeof (stores && stores.accountEpoch) !== "function") {
+    return { ok: false, code: SESSION_ERROR.UNAVAILABLE };
+  }
+  const epoch = await stores.accountEpoch(token.sid);
+  if (!Number.isInteger(epoch)) return { ok: false, code: SESSION_ERROR.EPOCH_STALE };
+  if (epoch !== (token.epoch ?? 0)) return { ok: false, code: SESSION_ERROR.EPOCH_STALE };
+  if (typeof (stores && stores.credGeneration) !== "function") {
+    return { ok: false, code: SESSION_ERROR.UNAVAILABLE };
+  }
+  const gen = await stores.credGeneration(token.credId);
+  if (!Number.isInteger(gen)) return { ok: false, code: SESSION_ERROR.GENERATION_STALE };
+  if (gen !== token.gen) return { ok: false, code: SESSION_ERROR.GENERATION_STALE };
+  if (token.seq !== void 0) {
+    if (typeof stores.acceptAuthSeq !== "function") return { ok: false, code: SESSION_ERROR.AUTH_SEQ_STALE };
+    if (await stores.acceptAuthSeq(token.credId, token.seq) !== true) {
+      return { ok: false, code: SESSION_ERROR.AUTH_SEQ_STALE };
+    }
+  }
+  const input = await canonicalProofInput({
+    method: request.method,
+    path: request.path,
+    body: request.body,
+    ts: request.ts,
+    nonce: request.nonce,
+    token: tokenStr
+  });
+  let sigOk = false;
+  try {
+    sigOk = await crypto.subtle.verify({ name: "Ed25519" }, publicKey, unb64u2(proof), enc.encode(input));
+  } catch {
+    sigOk = false;
+  }
+  if (!sigOk) return { ok: false, code: SESSION_ERROR.PROOF_INVALID };
+  if (await stores.seenNonce(request.nonce, token.exp)) return { ok: false, code: SESSION_ERROR.PROOF_REPLAY };
+  if (await stores.seenJti(token.jti, token.exp)) return { ok: false, code: SESSION_ERROR.PROOF_REPLAY };
+  const haveAal = Math.min(token.aal, 1);
+  const needAal = Math.max(Number(minAal) || 0, minAalFor(action));
+  if (!(haveAal >= needAal)) return { ok: false, code: SESSION_ERROR.AAL_TOO_LOW, needAal };
+  return { ok: true, aal: haveAal, needAal, action };
+}
+async function ceremonyChallenge({ sid, txDigest, presid }) {
+  const parts = [String(sid), String(txDigest), String(presid)].join("|");
+  return sha256Hex(parts);
+}
+function newPresid() {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return b64u2(b);
+}
+
 // src/index.js
 var PROTO_VER = 4;
 var MAGIC = "CKXK1";
 var ENVELOPE_MAGIC = "CKXKE1";
 var KIND = Object.freeze({ enroll: 1, login: 2, revoke: 3 });
-var enc = new TextEncoder();
+var enc2 = new TextEncoder();
 function f(bytes) {
   if (bytes.length > 4294967295) throw new CkxkError("CKXK_FIELD_TOO_LONG");
   const out = new Uint8Array(4 + bytes.length);
@@ -464,12 +658,12 @@ function buildM({ kind, rpId, origin, credId, challenge, generation }) {
   assertBytes(credId, 16, "CKXK_BAD_CREDID");
   assertBytes(challenge, 32, "CKXK_BAD_CHALLENGE");
   return concat2([
-    enc.encode(MAGIC),
+    enc2.encode(MAGIC),
     new Uint8Array([0]),
     new Uint8Array([PROTO_VER]),
     new Uint8Array([kind]),
-    f(enc.encode(rpId)),
-    f(enc.encode(origin)),
+    f(enc2.encode(rpId)),
+    f(enc2.encode(origin)),
     f(credId),
     f(challenge),
     fU64(generation)
@@ -519,11 +713,11 @@ function buildEnvelope({ kind, origin, challenge, sid }) {
   if (kind === KIND.enroll && sidBytes.length !== 32) throw new CkxkError("CKXK_BAD_SID");
   if (kind !== KIND.enroll && sidBytes.length !== 0) throw new CkxkError("CKXK_BAD_SID");
   return concat2([
-    enc.encode(ENVELOPE_MAGIC),
+    enc2.encode(ENVELOPE_MAGIC),
     new Uint8Array([0]),
     new Uint8Array([PROTO_VER]),
     new Uint8Array([kind]),
-    f(enc.encode(origin)),
+    f(enc2.encode(origin)),
     f(challenge),
     f(sidBytes)
   ]);
@@ -677,14 +871,20 @@ var src_default = {
   CkxkError
 };
 export {
+  ACTION_MIN_AAL,
   AT_FLAG,
   CborError,
   CkxkError,
   ED_FLAG,
   ENVELOPE_MAGIC,
+  ERROR_LAYER,
   KIND,
   MAGIC,
+  PROOF_VERSION,
   PROTO_VER,
+  SESSION_ERROR,
+  SESSION_TOKEN_SCHEMA,
+  TOKEN_FIELDS,
   UV_BRIDGE_CAPS,
   UV_BRIDGE_CHANNEL,
   UV_BRIDGE_VERSION,
@@ -697,9 +897,15 @@ export {
   beginUvRegistration,
   buildEnvelope,
   buildM,
+  canonicalPath,
+  canonicalProofInput,
+  ceremonyChallenge,
+  checkTokenShape,
   coseToRaw,
+  unb64u2 as decodeBase64url,
   src_default as default,
   derToRaw,
+  b64u2 as encodeBase64url,
   encodeBridgeRequest,
   encodeBridgeResponse,
   enforceUvProof,
@@ -707,12 +913,16 @@ export {
   finishUvRegistration,
   importPrivateKeyPkcs8,
   importPublicKey,
+  minAalFor,
+  newPresid,
   packUvProof,
   parseAttestation,
   parseAuthData,
   parseM,
   publicKeyFingerprint,
   publicKeyFingerprintLocal,
+  serializeToken,
+  sha256Hex,
   signEnrollment,
   signEnvelope,
   signLogin,
@@ -722,5 +932,6 @@ export {
   verifyEnrollment,
   verifyEnvelope,
   verifyM,
+  verifyProof,
   verifyUvProof
 };
