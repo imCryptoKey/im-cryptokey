@@ -62,9 +62,13 @@ of a browser-only system; we say so instead of implying otherwise.
   calls, read the same DOM, and observe the same memory. A web page cannot build a boundary against code
   running inside itself.
 - **What we do:** (a) the vault auto-locks after 10 idle minutes, so the unlocked window is bounded;
-  (b) from v1.6.91 every signature requires a platform user-verification assertion (UV bit checked in
-  `authenticatorData`, not just requested) or the unlock passphrase — a silent background call cannot sign
-  without an OS-level prompt the user sees; (c) "click only" signing is an explicit opt-out, off by default.
+  (b) from v1.6.91 every signature requires an in-page presence check by default: the `platform`/`both`
+  tiers require a fresh platform user-verification assertion (UV bit checked in `authenticatorData`, not
+  just requested), and `passphrase`/`both` require the unlock passphrase — a silent background call cannot
+  sign without a prompt the user sees; the `device` tier (v1.11.0, non-exportable IndexedDB key) has no
+  passphrase or platform credential, so its check is an explicit click (`aal 0`) and it is not accepted by
+  site-side actions that require `aal >= 1`; (c) "click only" signing is an explicit opt-out, off by
+  default (fixed for the `device` tier).
 - **Residual:** an extension can still (1) wait for the user to approve a prompt, (2) read plaintext after
   the vault is unlocked, (3) rewrite what the UI displays. Only a hardware boundary or a native app changes
   this. Our recommendation: treat browser-extension compromise as endpoint compromise.

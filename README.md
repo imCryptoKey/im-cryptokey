@@ -112,6 +112,29 @@ The reference implementation lives at `https://cryptokey.im/api/keylogin/{rp,enr
 4. Verify your own endpoints: `node tools/ckxk-selftest.mjs --probe https://your.site/api/keylogin`.
 5. Wire it into your login flow; keep password/email login as a fallback path.
 
+## Local vault protection (im-CryptoKey app)
+
+The app's local vault has four protection tiers, documented in
+[`docs/ckx/CKX-K-平台锚定.md`](https://cryptokey.im/ckx/key/platform-anchoring.md) (Chinese original; the
+site publishes the canonical bilingual version):
+
+| Tier | Unlock requires | Encrypted export | Boundary |
+| --- | --- | --- | --- |
+| `passphrase` | unlock password (PBKDF2-SHA256 600k) | yes | if the container is copied, only password strength remains |
+| `platform` | platform authenticator (WebAuthn PRF, non-exportable) | yes | new device / cleared platform credential without a backup = vault lost |
+| `both` | platform authenticator **and** unlock password | yes | lose either one = vault lost |
+| `device` | non-exportable Ed25519 CryptoKey in this browser's IndexedDB | **no** | bound to this browser; device found unlocked with this browser open uses it with an explicit click (`aal 0`) |
+
+There is **no password-recovery channel** for the local vault. Losing all unlock factors without a backup
+means the local data cannot be recovered; the site account is not lost and can enroll a new key with a
+second enrolled device or a one-time recovery code. While unlocked, malicious scripts/extensions in the
+page can call the key under every tier; none protects against a compromised live page. This is why the
+app exposes a per-state safety guide on `/key` (lock screen and Settings, all 13 UI languages) and why
+the vault's backup wording says "non-exportable mode only".
+
+The server-side account recovery model (10 one-time codes, device list, per-device revoke) is a separate
+layer and is documented in [`docs/RECOVERY-AND-DEVICES.md`](docs/RECOVERY-AND-DEVICES.md).
+
 ## Security notes
 
 - The private key is generated and used **only** inside im-CryptoKey. Your server must never receive it.

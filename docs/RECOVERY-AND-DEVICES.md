@@ -11,6 +11,13 @@ Field names here are the ones you will see in the payload JSON; nothing is inven
 Related: [`docs/AUTH-MODES.md`](AUTH-MODES.md) (states and transitions when both key and TOTP are live),
 [`SECURITY-FACTS.md`](SECURITY-FACTS.md) rows 7–8 (how to verify the claims in this page).
 
+> **Scope:** this page covers **server-side account recovery**. The im-CryptoKey app's **local vault** is a
+> separate layer: it has no password-recovery channel, its protection tiers are `passphrase`, `platform`,
+> `both`, and `device` (only the first three can export an encrypted backup; `device` cannot), and a user
+> who loses every unlock factor without a backup must clear the local vault and register a new key. See
+> [`docs/ckx/CKX-K-平台锚定.md`](https://cryptokey.im/ckx/key/platform-anchoring.md) and the `/key` in-app
+> safety guide for the full state-by-state wording.
+
 ## 1. Recovery codes
 
 **Model.** At enrollment the account receives **10** recovery codes, each a high-entropy string shown to the
