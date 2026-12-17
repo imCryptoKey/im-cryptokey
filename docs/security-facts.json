@@ -2,7 +2,7 @@
   "schema": "ckxk-security-facts/1",
   "updated": "2026-12-17",
   "protoVer": 4,
-  "product": "1.11.0",
+  "product": "1.13.0",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -591,6 +591,28 @@
         "Time is taken from the RP clock; a compromised or skewed RP clock affects the cooling period. It is not a claim that the signing key itself is hardware-isolated or that a live XSS could not invoke an unlocked keyer."
       ],
       "status": "verified"
+    },
+    {
+      "id": "registration-totp-only-site-policy",
+      "codeRefs": [
+        "the implementation",
+        "the implementation",
+        "the implementation",
+        "the implementation"
+      ],
+      "command": "node the implementation",
+      "lastVerified": "2026-12-17",
+      "claim": "New accounts can only be created with username + authenticator app (TOTP). After registration, an account may choose its login method among TOTP only, im-CryptoKey only, or both, and either key-based option requires an active im-CryptoKey credential (bound and activated). The old passwordless/TOTP-free registration endpoint is permanently closed (403 CKXK_SIGNUP_MODE_TOTP_ONLY). Site policy only configures whether login may include im-CryptoKey (totp or both) and cannot reopen keyer-only site login or keyer registration.",
+      "mechanism": "authPolicy() returns signupMode:'totp' unconditionally and normalizes site loginMode to totp|both (default both; unreadable/invalid config fails open to both with source 'error'/'default'). the implementation ignores the request body and always returns 403 CKXK_SIGNUP_MODE_TOTP_ONLY, so no challenge or account can be created through it. Account-level POST /api/keylogin/auth-mode keeps totp/keyer/both/none: keyer and both require an active credential (activeCredOf) and are refused when site loginMode is totp; both also requires a TOTP seed, keyer deletes the seed only after issuing recovery codes. Admin config section 'auth' rejects signupMode writes (400 bad_signupMode), rejects site loginMode 'keyer' (400 incoherent_auth), accepts only totp|both, writes audit without account data, and reset returns to totp/both. Existing key-only accounts retain login and recovery-code rotation.",
+      "verify": {
+        "cmd": "node the implementation",
+        "expect": "56 passed, 0 failed — defaults totp/both, bad/legacy values fail open without enabling keyer signup, unreadable/error source, closed register endpoint zero writes, challenge+verify gates for loginMode=totp, admin save/reject/audit/reset"
+      },
+      "limits": [
+        "Site policy is a product switch, not a security boundary: the per-account auth_mode, active credential state, current TOTP code and per-signature UV proof remain the enforced factors.",
+        "This changes the public sign-up surface; existing accounts with auth_mode='keyer' are not deleted and can still sign in or rotate keys with recovery codes."
+      ],
+      "status": "enforced"
     }
   ],
   "notClaimed": [
@@ -610,7 +632,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.12.0",
+    "product": "1.13.0",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

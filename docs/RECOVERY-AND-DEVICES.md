@@ -26,7 +26,7 @@ user exactly once. The server keeps **only `SHA-256` digests** — no plaintext,
 | Rate limit | Per IP and per nickname, 10 attempts/hour each, before any store read |
 | `rotate` | Issues a **fresh set of 10** and invalidates the previous set immediately. This is the only answer to "I never wrote them down" |
 | `ack` | Records `acknowledgedAt`: the user has confirmed they stored the codes. Use it to nag only the people who actually skipped the step |
-| Scope | Key-only accounts (`auth_mode: 'keyer'`). TOTP accounts must **not** have two competing recovery authorities — they use the account-recovery path instead |
+| Scope | Existing key-only accounts (`auth_mode: 'keyer'`), including accounts created before v1.13.0; new registrations are TOTP-only and never create key-only accounts. TOTP accounts must **not** have two competing recovery authorities — they use the account-recovery path instead |
 
 **Design rule worth copying:** a recovery code is not a password and not a second factor. It is a bearer
 token that authorises *adding a new key*. It never authorises reading anything, and it is spent on first use.

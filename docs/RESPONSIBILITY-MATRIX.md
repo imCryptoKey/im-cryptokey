@@ -10,7 +10,7 @@ One page. Who owns what, who answers within what window, and what nobody can pro
 | Single-file keyer (`ckxk-keyer.html`) | im-CryptoKey | rebuilt from `src/ckx/keyer/*`, reproducible (§4) | publish requires a detached Ed25519 signature |
 | Canonical transaction spec (`canonical-tx.json`) | im-CryptoKey | **generated from the implementation** (`build-canonical-tx-vectors.mjs`) | no hand-edited spec: drift makes the build fail |
 | Frozen test vectors (`docs/ckx/test-vectors/ckxk-v1.json`) | im-CryptoKey | versioned; append-only within a protocol major | previously published vectors are never renumbered |
-| Verification suite (11 suites / 720 assertions) | im-CryptoKey | shipped as a zip; identical bytes to CI | a published zip that does not run is treated as a release blocker |
+| Verification suite (11 suites / 682 assertions) | im-CryptoKey | shipped as a zip; identical bytes to CI | a published zip that does not run is treated as a release blocker |
 | RP signing seed (`CKX_RP_SEED`) | im-CryptoKey operator | Pages environment, never in the repository | rotation invalidates outstanding challenges only |
 | Release signing key (Ed25519) | im-CryptoKey operator | offline, outside the repository | public key distributed out of band (protocol §5) |
 | Stored vault blobs, account records | im-CryptoKey operator | Cloudflare KV | content is client-side encrypted; we cannot read it |

@@ -14,6 +14,21 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-17 — v1.13.0: registration is TOTP-only; login method is chosen per account after sign-up
+
+This is a product-rule correction with matching server enforcement. It replaces the v1.9.0
+site-wide two-dimensional switch where both registration methods could be configured.
+
+| what | what changed |
+| --- | --- |
+| **Registration is fixed** | New accounts can only be created with **username + authenticator app (TOTP)**. `signupMode` is no longer a configurable value (always reported as `totp`). `POST /api/keylogin/register` is permanently closed: `begin`/`complete` ignore the body, write nothing, and return `403 CKXK_SIGNUP_MODE_TOTP_ONLY` |
+| **Login method chosen after registration** | After registering and signing in, an account chooses among three login modes: `totp` only, `keyer` only (im-CryptoKey), or `both`. Choosing `keyer` or `both` requires an **active** im-CryptoKey credential already bound and activated; the account panel disables impossible choices and the server enforces the same rule |
+| **Site policy narrowed** | The site-level setting now only decides whether im-CryptoKey may be used to sign in: `loginMode: 'totp' | 'both'` (default `both`). Site-level `keyer`-only is rejected on save (`400 incoherent_auth`) because a freshly registered TOTP account has no key yet. Admin writes to `signupMode` return `400 bad_signupMode` |
+| **Old data fails open, not back into keyer sign-up** | If a saved config contains the old `signupMode: 'both'|'keyer'` or `loginMode: 'keyer'`, reads ignore the signup value (always `totp`) and normalize site login to `both`, reporting the saved raw value to the console. Unreadable config still becomes `totp`/`both` with `source: 'error'`, never a lockout |
+| **Existing accounts preserved** | Accounts already using `auth_mode: 'keyer'` are not deleted; they can still sign in with their key or rotate keys using one-time recovery codes. Recovery still skips issuing a session when site `loginMode` is `totp` (`sessionSkipped: 'login_mode'`) |
+| **Client surface** | Registration UI no longer offers a key-login method switch; registration is TOTP only. The account panel remains the only place to select the three login modes after registration and key activation |
+| gate | `node the implementation` — **56 assertions**; `node the implementation` — **304 assertions** (full public suite now 11 suites / 682 assertions) |
+
 ## 2026-12-17 — v1.12.0: R-4 v1 high-value approval (third-party RP capability)
 
 | what | what changed |

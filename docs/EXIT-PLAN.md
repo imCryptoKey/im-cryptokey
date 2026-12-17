@@ -11,7 +11,7 @@ read or a command you can run, and the executable part is
 | --- | --- | --- | --- |
 | Vault backup (credentials, TOTP secrets, groups) | `SAFE` v2/v3 container, spec in the reader header | `node examples/ckxk-offline-restore/restore.mjs` — `node:crypto` only | `node restore.mjs backup.safe --json` |
 | Credential private keys | 32-byte Ed25519 seeds, base64url, inside the decrypted vault | any Ed25519 library | included in `--json` output |
-| Login protocol | `M` byte layout, `PROTO_VER 0x04`, frozen vectors | published vectors + the reference verifier in the verification suite | `node the implementation` (342 assertions) |
+| Login protocol | `M` byte layout, `PROTO_VER 0x04`, frozen vectors | published vectors + the reference verifier in the verification suite | `node the implementation` (304 assertions) |
 | Transaction binding | `challenge = SHA-256(sid ‖ SHA-256(canonical(tx)))` | generated spec: <https://cryptokey.im/ckx/key/canonical-tx.json> | `node the implementation` |
 | Presence proof | Ed25519 / ES256 assertions over `clientDataJSON` | the verifier itself, published as source | `node the implementation` |
 | Keyer page | static HTML/CSS/JS bundle | save the page and host it yourself; it needs no build step at runtime | `<repo>/src/ckx/keyer/` |

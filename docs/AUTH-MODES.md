@@ -17,6 +17,19 @@ invariant in §4 was learned by breaking it first.
 
 ---
 
+## 0. When the choice is made (product rule)
+
+**Sign-up is fixed: username + authenticator app (TOTP).** There is no passwordless/TOTP-free
+registration endpoint; the old `/api/keylogin/register` path is permanently closed
+(`403 CKXK_SIGNUP_MODE_TOTP_ONLY`), and site policy always reports `signupMode: "totp"`. Existing
+key-only accounts are not deleted and can still sign in or rotate a key with recovery codes.
+
+**The login method is chosen per account after registration**, among the three states below.
+Selecting `keyer` or `both` requires an **active** im-CryptoKey credential already bound and
+activated; until then the panel disables those choices. Site policy only decides whether
+im-CryptoKey is allowed to sign in at all (`loginMode: "totp" | "both"`, default `both`); a
+site-wide `keyer`-only setting is invalid because a freshly registered TOTP account has no key yet.
+
 ## 1. The three account states
 
 A user does not "have a method". A user has an **allowed-method** setting:
@@ -27,8 +40,9 @@ A user does not "have a method". A user has an **allowed-method** setting:
 | `both` (default) | present | active | either one |
 | `im-CryptoKey` | **deleted** | active | key login only, plus one-time recovery codes |
 
-`both` is the recommended default. It is the only state where losing either device is survivable
-without a support ticket.
+`both` is the recommended default once a key is bound. It is the only state where losing either
+device is survivable without a support ticket. A new account starts on `totp`; after binding and
+activating im-CryptoKey the user may stay on `both`, switch to `keyer`, or return to `totp`.
 
 Two implementation notes that matter more than they look:
 
@@ -98,14 +112,16 @@ or was it a bug?".
 
 ## 3. Where users enter this state
 
-Registration and the account panel are two doors to the same setting, and they must not disagree:
+There is exactly **one** place to choose a login method: the account panel after registration.
 
-- Registration offers "authenticator app" or "key login only". The second option creates the account
- **without** a TOTP seed from the first byte, so there is never a window where the account is
- half-provisioned.
-- After login, the account panel lets the user bind the *other* method and then pick a mode. Binding
- the missing method is a prerequisite, so the UI disables the impossible options instead of letting
- the user submit and read a `400`.
+- **Registration is always username + authenticator app.** Do not offer a key-only or "both"
+ registration option; the old passwordless endpoint is closed and returns 403.
+- **After login**, the account panel lets the user bind and activate im-CryptoKey, then choose
+ `both`, `keyer`, or `totp`. Binding an active key is a prerequisite, so the UI disables the
+ impossible options instead of letting the user submit and read a `400`. All three choices are
+ available only inside an authenticated session that exists after registration completes.
+- Site-level policy, if you have one, only narrows login (`totp` or `both`); it cannot reopen
+ keyer-only registration or keyer-only site login.
 
 ## 4. Invariants (each one is a past incident)
 
