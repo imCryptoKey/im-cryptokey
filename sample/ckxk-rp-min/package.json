@@ -6,7 +6,8 @@
   "description": "CKX-K 最小 RP 参考实现（零依赖，Node >= 20）",
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node test.mjs",
+    "test": "node test.mjs && node middleware.test.mjs && node approval.test.mjs",
+    "test:approval": "node approval.test.mjs",
     "dev": "node server.mjs",
     "start": "node server.mjs"
   }

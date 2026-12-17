@@ -7,9 +7,11 @@ examples/ckxk-rp-min/
 ├─ server.mjs    Node 20 服务（默认 https://app.localhost:8787，自签证书）+ 单页控制台
 ├─ rp.mjs        RP 核心：出载荷 / 验签 / 一次性认领 / 成员表（多设备）
 ├─ middleware.mjs      会话层（R-1）：封条令牌 / cookie 作用域 / 逐请求持有证明 / 错误码映射
+├─ approval.mjs  高价值操作审批（R-4 v1）：冷静期 + 两次 im-CryptoKey 交易签名 + 一次性取消令牌
 ├─ index.html    浏览器控制台（复制载荷进 im-CryptoKey，粘回传提交）
 ├─ test.mjs      端到端自测：扮演 RP + im-CryptoKey，跑注册→多设备→换钥→撤销（22 项）
 ├─ middleware.test.mjs 会话层回归：62 项（含「持有私钥的坏人能做什么、不能做什么」）
+├─ approval.test.mjs   审批回归：71 项（四动作 / 无钥拒绝 / 冷静期 / 改交易即拒 / 跨单与过期）
 └─ README.md     本文件
 ```
 
@@ -62,6 +64,7 @@ cp sdk/ckxk.esm.js examples/ckxk-rp-min/
 cd examples/ckxk-rp-min
 node test.mjs              # 期望：22 项全 PASS（无需网络、无需 App）
 node middleware.test.mjs   # 期望：62 项全 PASS（会话层：封条 / 轮换 / 撤销 / 等级门 / 重放）
+node approval.test.mjs     # 期望：71 项全 PASS（冷静期 + 两次 im-CryptoKey 签名 + 交易绑定）
 node server.mjs            # → https://app.localhost:8787（首次自动生成自签证书）
 CKXK_REQUIRE_PROOF=1 node server.mjs   # 绑定模式（控制台会 401：浏览器里没有私钥）
 ```
@@ -113,6 +116,24 @@ PORT=9000 RPD=app.example.com RPORIGIN=https://app.example.com node server.mjs
 成员表上限 10 把，超了回 `409 CKXK_TOO_MANY_CREDS`，不要静默替换。
 断言失败**只对外回一个** `401 CKXK_ASSERTION_INVALID`——「从未登记 / 已撤销 / 已被换钥取代」这些细分原因
 只进服务端日志（`rp.mjs` 的 `reject()`），否则任何一个 `credId` 都能被拿来探「存在 / 被撤销」，就是账号凭据枚举口。
+
+---
+
+## 高价值操作冷静期（R-4 v1）
+
+`approval.mjs` 把一个可选的审批门包在 `rp.mjs` 外面，只对四个高价值动作开放：`payout`、`delegation.issue`、
+`source.disconnect`、`device.remove`。没有 active im-CryptoKey 时 `request` 直接 403 `CKXK_KEYER_REQUIRED`，
+**没有 TOTP / 解锁口令 / 邮箱回退**。
+
+流程：`request` 冻结 `canonicalTx` + `txDigest`（并只返回一次 `cancelToken`）→ `approve` 用当前 active 钥做**第一次**独立签名 →
+默认 15 分钟冷静期（`coolingMs` 可调但必须 > 0）→ `execute` 用新的 sid/challenge 做**第二次**独立签名（同一 `txDigest`）→
+状态进入 `executed`，RP 此时才执行真实动作。执行前可用 `cancelToken` 取消；TTL 24 小时；改交易字段 →
+`CKXK_TX_MISMATCH` 且状态不变。
+
+`server.mjs` 暴露的路由：`POST /api/approval/request`、`GET /api/approval`、`POST /api/approval/keyer`、
+`POST /api/approval/submit`、`POST /api/approval/cancel`（均要求已登录会话；`payout` 等级门走中间件）。
+参考实现的账本在内存里，不执行真实副作用，也使用 RP 自己的时钟 —— 上生产时要持久化并只在 `executed` 后动钱/动权。
+详见 `/ckx/key/assurance.md` §7 与 `/ckx/key/rp.md` §15.4。
 
 ---
 

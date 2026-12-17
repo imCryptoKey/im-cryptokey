@@ -14,6 +14,17 @@ where the mistake was ours and the integrator was right.
 | Publish | Entry added here with the reporter credited. If the fix changes the wire format or an error code, the entry says which integrators must act. |
 | Never | Do not answer a contradiction with "that is documented elsewhere". A contradiction is a bug in the docs, not in the reader. |
 
+## 2026-12-17 — v1.12.0: R-4 v1 high-value approval (third-party RP capability)
+
+| what | what changed |
+| --- | --- |
+| new capability | `the implementation` + `examples/ckxk-rp-min/approval.mjs`: for the four eligible actions (`payout`, `delegation.issue`, `source.disconnect`, `device.remove`) an RP can require **two independent active im-CryptoKey signatures** over the same `canonicalTx` / `txDigest`, separated by a **default 15-minute cooling period** (`coolingMs <= 0` rejected at construction; no bypass) |
+| gate | no active im-CryptoKey ⇒ `403 CKXK_KEYER_REQUIRED`; **no TOTP, passphrase or email fallback**; v1 does not use email (site accounts have no email field). CryptoKey.im itself does not call this gate and adds no site entry |
+| lifecycle | `requested → approved → executed`, with `cancelled` / `expired`; one-time `cancelToken` only in the creation response; 24 h TTL; a changed `tx` ⇒ `CKXK_TX_MISMATCH` with no state change; cooling refusal `409 CKXK_APPROVAL_COOLING` carries `readyAt` / `remainingMs` |
+| publishable surface | SDK exports (`canonicalTx`, `txDigestOf`, `challengeFromTx`, `createApprovalLedger`, `R4_*`), reference routes in `server.mjs`, and **71 offline checks** (`examples/ckxk-rp-min/approval.test.mjs`) included in `ckxk-rp-min.zip`; state machine now has 5 machines / 26 transitions / 123 codes |
+| state machine | new `approval` machine (6 states, 7 transitions) in `docs/public/state-machine.json`, byte-exact human chapter regenerated |
+| boundary | reference ledger is in-memory; the RP owns the side effect and its clock. This slows a stolen session or tricked click to a second active-key confirmation; it does not claim hardware isolation or XSS immunity of an unlocked page |
+
 ## 2026-12-16 — v1.11.0: the fourth protection tier (`device`) uses non-exportable Ed25519 keys
 
 `device` is a new vault protection tier next to `passphrase`, `platform` and `both`, and it is the first tier whose

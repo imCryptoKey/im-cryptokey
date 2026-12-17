@@ -216,3 +216,43 @@ full-page mirror or reverse proxy, and browsers that omit `topOrigin` do not the
 - While a vault is **unlocked**, its data key is in page memory, so an attacker already executing in that page does not
   need an export function. Platform anchoring (see `docs/PLATFORM-ANCHORING.md`) raises the cost of offline file theft;
   it does not immunise an unlocked tab.
+
+
+---
+
+## 6. High-value operations: cooling + two im-CryptoKey signatures (R-4 v1, third-party RP capability)
+
+This is an **optional capability for third-party RPs** (protocol docs + SDK/reference implementation + tests). CryptoKey.im
+itself does not call it and adds no site entry or workflow for it.
+
+- **Gate**: the operator must have an **already bound, active im-CryptoKey**. There is **no TOTP, passphrase or email
+  fallback**; ordinary site accounts have no email field, and v1 sends no email.
+- **Eligible actions (only four)**: `payout`, `delegation.issue`, `source.disconnect`, `device.remove`. Any other action is
+  refused fail-closed with `CKXK_BAD_TX`.
+- **Flow**:
+  1. `request` freezes `canonicalTx` and `txDigest` and returns a one-time `cancelToken` (absent from later `get`/`list`).
+  2. `approve` = the **first independent signature** from the active im-CryptoKey over `challenge = SHA-256(sid ‖ txDigest)`.
+  3. **Cooling period**: default **15 minutes**, configurable per RP but `coolingMs <= 0` is rejected at construction
+     (there is no "skip cooling" switch).
+  4. `execute` = a **second independent signature with a fresh sid/challenge** over the same `txDigest`, accepted only after
+     cooling; the RP performs the real side effect only after the state reaches `executed`.
+  5. `cancel` uses the creation-time `cancelToken` before execution and is refused afterwards.
+- **TTL**: 24 hours (`CKXK_APPROVAL_EXPIRED`, 410).
+- **States**: `requested / approved / executed / cancelled / expired` (published as the `approval` machine in
+  `state-machine.json`: 5 machines, 26 transitions, 123 error codes in total).
+- **Transaction binding**: a different `tx` at submit time → `CKXK_TX_MISMATCH` (400) with no state change. `txDigest` is
+  base64url on the wire.
+- **Errors**: `CKXK_KEYER_REQUIRED` 403, `CKXK_APPROVAL_UNKNOWN` 404, `CKXK_APPROVAL_STATE` / `CKXK_APPROVAL_COOLING` 409
+  (`readyAt`, `remainingMs`), `CKXK_APPROVAL_EXPIRED` 410, `CKXK_BAD_TX` / `CKXK_TX_MISMATCH` / `CKXK_INVALID_CHALLENGE`
+  400, `CKXK_ASSERTION_INVALID` 401.
+
+**Boundary**: the reference ledger is in-memory and does not perform the side effect; the RP owns the real action and its
+clock. This widens the distance between a stolen session / tricked click and an actual high-value action; it is not a claim
+that the key is hardware-isolated or that XSS during an unlocked page lifetime cannot call the keyer.
+
+Reference implementation: `examples/ckxk-rp-min/approval.mjs` (wrapping the SDK's `createApprovalLedger`) and
+`approval.test.mjs` — **71 offline checks**, shipped inside `ckxk-rp-min.zip`:
+
+```bash
+node examples/ckxk-rp-min/approval.test.mjs
+```

@@ -132,3 +132,30 @@ export declare function newPresid(): string;
 export declare function sha256Hex(bytes: Bytes | string): Promise<string>;
 export declare function encodeBase64url(bytes: Bytes): string;
 export declare function decodeBase64url(text: string): Uint8Array;
+
+/* R-4 v1：高价值操作冷静期 + im-CryptoKey 交易签名门槛（第三方 RP 能力） */
+export declare const TX_FIELDS: ReadonlyArray<string>;
+export declare const TX_LIMITS: Readonly<Record<string, number>>;
+export declare function canonicalTx(input: unknown): Record<string, string> | null;
+export declare function txDigestOf(tx: Record<string, string>): Promise<Uint8Array>;
+export declare function challengeFromTx(sid: Bytes | string, txDigestBytes: Bytes): Promise<Uint8Array | null>;
+export declare const R4_HIGH_VALUE_ACTIONS: ReadonlyArray<string>;
+export declare const R4_COOLING_MS_DEFAULT: number;
+export declare const R4_TTL_MS_DEFAULT: number;
+export declare const R4_STATES: Readonly<Record<string, string>>;
+export declare function isR4HighValueAction(action: string): boolean;
+export declare function createApprovalLedger(opts?: {
+  now?: () => number; coolingMs?: number; ttlMs?: number;
+}): {
+  request(args: { tx: unknown; accountId?: string }): Promise<{ ok: boolean; code?: string; status?: number; approval?: Record<string, unknown>; cancelToken?: string }>;
+  get(args: { id: string; accountId?: string }): { ok: boolean; code?: string; status?: number; approval?: Record<string, unknown> };
+  list(args?: { accountId?: string; includeTerminal?: boolean }): Array<Record<string, unknown>>;
+  prepareApprove(args: { id: string; accountId?: string }): { ok: boolean; code?: string; status?: number; approval?: Record<string, unknown> };
+  approve(args: { id: string; accountId?: string; credId: string }): { ok: boolean; code?: string; status?: number; approval?: Record<string, unknown> };
+  prepareExecute(args: { id: string; accountId?: string }): { ok: boolean; code?: string; status?: number; approval?: Record<string, unknown>; readyAt?: number; remainingMs?: number };
+  execute(args: { id: string; accountId?: string; credId: string }): { ok: boolean; code?: string; status?: number; approval?: Record<string, unknown> };
+  cancel(args: { id: string; accountId?: string; token: string }): { ok: boolean; code?: string; status?: number; approval?: Record<string, unknown> };
+  coolingMs: number;
+  ttlMs: number;
+  stats(): { total: number };
+};

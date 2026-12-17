@@ -387,3 +387,22 @@ export {
   encodeBase64url,
   decodeBase64url,
 } from './session.js';
+
+/* ------------------------------------------------------------------ R-4 v1：高价值操作冷静期 + im-CryptoKey 交易签名门槛
+ *
+ * 只服务**第三方 RP**（CKX-K 协议能力 + 参考实现）。官网业务不调用本层。
+ * 交易规范化与 `the implementation` 同字节（tests 有跨实现向量）。
+ */
+export {
+  TX_FIELDS,
+  TX_LIMITS,
+  canonicalTx,
+  txDigestOf,
+  challengeFromTx,
+  R4_HIGH_VALUE_ACTIONS,
+  R4_COOLING_MS_DEFAULT,
+  R4_TTL_MS_DEFAULT,
+  R4_STATES,
+  isR4HighValueAction,
+  createApprovalLedger,
+} from './approval.js';

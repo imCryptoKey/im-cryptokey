@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { createRp } from './rp.mjs';
 import { assertOrigin } from './ckxk.esm.js';
 import { createSessions, SESSION_COOKIE } from './middleware.mjs';
+import { createApprovalGate } from './approval.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -74,6 +75,10 @@ const rp = await createRp({
   // 细分失败原因只进服务端日志（响应体永远只有 CKXK_ASSERTION_INVALID）
   log: (reason) => console.warn(`[ckxk-rp-min][internal] ${reason}`),
 });
+
+/* R-4 v1（第三方 RP 能力）：高价值操作冷静期 + 两次 im-CryptoKey 交易签名。
+   默认 15 分钟冷静期；官网不调用本层，这是示例 RP 自己启用的能力。 */
+const approvalGate = createApprovalGate({ rp });
 
 const json = (res, body, status = 200) => {
   const text = JSON.stringify(body);
@@ -264,6 +269,67 @@ const handler = async (req, res) => {
       }
 
       return json(res, { ok: false, code: 'BAD_ACTION' }, 400);
+    }
+
+    // ------------------------------------------------------------ R-4：高价值操作待批单
+    // 请求体是原始 JSON；先落 `req.body` 再交给会话层（持有证明签的是原始字节）。
+    if (req.method === 'POST' && pathname === '/api/approval/request') {
+      const raw = await readRaw(req);
+      req.body = raw;
+      const body = parseJson(raw);
+      if (!body) return json(res, { ok: false, code: 'BAD_JSON' }, 400);
+      const action = body.tx && typeof body.tx.action === 'string' ? body.tx.action : 'payout';
+      const sReq = await requireSession(req, res, action);
+      if (!sReq) return undefined;
+      const out = await approvalGate.request({ tx: body.tx, accountId: 'demo' });
+      return json(res, out, out.ok ? 201 : (out.status || 400));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/approval') {
+      req.body = '';
+      const sReq = await requireSession(req, res, 'session.read');
+      if (!sReq) return undefined;
+      return json(res, { ok: true, pending: approvalGate.list({ accountId: 'demo' }) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/approval/keyer') {
+      const raw = await readRaw(req);
+      req.body = raw;
+      const body = parseJson(raw);
+      if (!body) return json(res, { ok: false, code: 'BAD_JSON' }, 400);
+      const sReq = await requireSession(req, res, 'payout');
+      if (!sReq) return undefined;
+      const out = await approvalGate.beginKeyer({
+        id: body.id, phase: body.phase, accountId: 'demo',
+      });
+      return json(res, out, out.ok ? 200 : (out.status || 400));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/approval/submit') {
+      const raw = await readRaw(req);
+      req.body = raw;
+      const body = parseJson(raw);
+      if (!body) return json(res, { ok: false, code: 'BAD_JSON' }, 400);
+      const sReq = await requireSession(req, res, 'payout');
+      if (!sReq) return undefined;
+      const resp = body.resp || {
+        sid: body.sid, credId: body.credId, sig: body.sig, alg: body.alg, tx: body.tx,
+      };
+      const out = await approvalGate.submitKeyer({
+        id: body.id, phase: body.phase, resp, accountId: 'demo',
+      });
+      return json(res, out, out.ok ? 200 : (out.status || 400));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/approval/cancel') {
+      const raw = await readRaw(req);
+      req.body = raw;
+      const body = parseJson(raw);
+      if (!body) return json(res, { ok: false, code: 'BAD_JSON' }, 400);
+      const sReq = await requireSession(req, res, 'payout');
+      if (!sReq) return undefined;
+      const out = approvalGate.cancel({ id: body.id, token: body.token, accountId: 'demo' });
+      return json(res, out, out.ok ? 200 : (out.status || 400));
     }
 
     // 收回传：{resp:{...}}（im-CryptoKey 里复制的整段 JSON）

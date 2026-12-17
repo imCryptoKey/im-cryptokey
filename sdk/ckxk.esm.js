@@ -620,12 +620,252 @@ function newPresid() {
   return b64u2(b);
 }
 
+// the implementation
+var enc2 = new TextEncoder();
+var b64u3 = (bytes) => {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+};
+var decodeB64u = (text) => {
+  try {
+    const bin = atob(String(text).replace(/-/g, "+").replace(/_/g, "/"));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+};
+var sha2562 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+var TX_FIELDS = Object.freeze(["action", "resource", "amount", "nonce", "note"]);
+var TX_LIMITS = Object.freeze({
+  action: 64,
+  resource: 256,
+  amount: 64,
+  nonce: 64,
+  note: 200
+});
+var TX_ACTION_RE = /^[a-z][a-z0-9._-]{0,63}$/;
+var FORBIDDEN_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ud800-\udfff]/;
+var byteLen = (s) => enc2.encode(s).length;
+var canonicalByteLen = (value) => byteLen(JSON.stringify(value)) - 2;
+function isKnownAction(action) {
+  return typeof action === "string" && Object.prototype.hasOwnProperty.call(ACTION_MIN_AAL, action);
+}
+function canonicalTx(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const out = {};
+  let any = false;
+  for (const key of TX_FIELDS) {
+    const raw = input[key];
+    if (raw === void 0 || raw === null) continue;
+    if (typeof raw !== "string" && typeof raw !== "number") return null;
+    const value = String(raw).trim();
+    if (!value) continue;
+    if (FORBIDDEN_RE.test(value)) return null;
+    if (canonicalByteLen(value) > TX_LIMITS[key]) return null;
+    out[key] = value;
+    any = true;
+  }
+  if (!any) return null;
+  if (!out.action) return null;
+  if (!isKnownAction(out.action)) return null;
+  if (!TX_ACTION_RE.test(out.action)) return null;
+  return out;
+}
+async function txDigestOf(tx) {
+  const canon = {};
+  for (const k of TX_FIELDS) {
+    if (tx && tx[k] !== void 0) canon[k] = tx[k];
+  }
+  return sha2562(enc2.encode(JSON.stringify(canon)));
+}
+async function challengeFromTx(sid, txDigestBytes) {
+  const sidBytes = typeof sid === "string" ? decodeB64u(sid) : sid;
+  if (!(sidBytes instanceof Uint8Array) || sidBytes.length !== 32) return null;
+  if (!(txDigestBytes instanceof Uint8Array) || txDigestBytes.length !== 32) return null;
+  const joined = new Uint8Array(64);
+  joined.set(sidBytes, 0);
+  joined.set(txDigestBytes, 32);
+  return sha2562(joined);
+}
+var R4_HIGH_VALUE_ACTIONS = Object.freeze([
+  "payout",
+  "delegation.issue",
+  "source.disconnect",
+  "device.remove"
+]);
+var R4_COOLING_MS_DEFAULT = 15 * 60 * 1e3;
+var R4_TTL_MS_DEFAULT = 24 * 60 * 60 * 1e3;
+var R4_STATES = Object.freeze({
+  REQUESTED: "requested",
+  APPROVED: "approved",
+  EXECUTED: "executed",
+  CANCELLED: "cancelled",
+  EXPIRED: "expired"
+});
+var isR4HighValueAction = (action) => typeof action === "string" && R4_HIGH_VALUE_ACTIONS.includes(action);
+var err = (code, status = 400, extra = {}) => ({ ok: false, code, status, ...extra });
+var cloneTx = (tx) => ({ ...tx });
+function createApprovalLedger({
+  now = () => Date.now(),
+  coolingMs = R4_COOLING_MS_DEFAULT,
+  ttlMs = R4_TTL_MS_DEFAULT
+} = {}) {
+  if (!(coolingMs > 0)) throw new Error("R-4 coolingMs \u5FC5\u987B > 0\uFF08\u4E0D\u63D0\u4F9B\u514D\u51B7\u9759\u6377\u5F84\uFF09");
+  if (!(ttlMs > 0)) throw new Error("R-4 ttlMs \u5FC5\u987B > 0");
+  const records = /* @__PURE__ */ new Map();
+  const newId = () => b64u3(crypto.getRandomValues(new Uint8Array(16)));
+  const newToken = () => b64u3(crypto.getRandomValues(new Uint8Array(32)));
+  const expire = (rec) => {
+    if (rec && (rec.state === R4_STATES.REQUESTED || rec.state === R4_STATES.APPROVED)) {
+      if (now() > rec.expiresAt) rec.state = R4_STATES.EXPIRED;
+    }
+    return rec;
+  };
+  const view = (rec, { secret = false } = {}) => {
+    if (!rec) return null;
+    const out = {
+      id: rec.id,
+      accountId: rec.accountId,
+      tx: cloneTx(rec.tx),
+      txDigest: rec.txDigest,
+      state: rec.state,
+      createdAt: rec.createdAt,
+      readyAt: rec.readyAt,
+      expiresAt: rec.expiresAt,
+      approvedAt: rec.approvedAt,
+      approvedBy: rec.approvedBy,
+      executedAt: rec.executedAt,
+      executedBy: rec.executedBy,
+      cancelledAt: rec.cancelledAt
+    };
+    if (secret) out.cancelToken = rec.cancelToken;
+    return out;
+  };
+  const find = ({ id, accountId }) => {
+    const rec = records.get(String(id || ""));
+    if (!rec || accountId !== void 0 && rec.accountId !== String(accountId)) {
+      return { ok: false, code: "CKXK_APPROVAL_UNKNOWN", status: 404 };
+    }
+    expire(rec);
+    return { ok: true, rec };
+  };
+  async function request({ tx, accountId = "demo" } = {}) {
+    const canon = canonicalTx(tx);
+    if (!canon) return err("CKXK_BAD_TX", 400);
+    if (!isR4HighValueAction(canon.action)) return err("CKXK_BAD_TX", 400);
+    const digest = await txDigestOf(canon);
+    const t = now();
+    const rec = {
+      id: newId(),
+      accountId: String(accountId),
+      tx: canon,
+      txDigest: b64u3(digest),
+      state: R4_STATES.REQUESTED,
+      createdAt: t,
+      readyAt: t + coolingMs,
+      expiresAt: t + ttlMs,
+      approvedAt: null,
+      approvedBy: null,
+      executedAt: null,
+      executedBy: null,
+      cancelledAt: null,
+      cancelToken: newToken()
+    };
+    records.set(rec.id, rec);
+    return { ok: true, approval: view(rec, { secret: true }), cancelToken: rec.cancelToken };
+  }
+  function get({ id, accountId } = {}) {
+    const f2 = find({ id, accountId });
+    if (!f2.ok) return f2;
+    return { ok: true, approval: view(f2.rec) };
+  }
+  function list({ accountId, includeTerminal = false } = {}) {
+    const out = [];
+    for (const rec of records.values()) {
+      if (accountId !== void 0 && rec.accountId !== String(accountId)) continue;
+      expire(rec);
+      if (!includeTerminal && (rec.state === R4_STATES.EXECUTED || rec.state === R4_STATES.CANCELLED || rec.state === R4_STATES.EXPIRED)) continue;
+      out.push(view(rec));
+    }
+    out.sort((a, b) => a.createdAt - b.createdAt);
+    return out;
+  }
+  function prepareApprove({ id, accountId } = {}) {
+    const f2 = find({ id, accountId });
+    if (!f2.ok) return f2;
+    if (f2.rec.state === R4_STATES.EXPIRED) return err("CKXK_APPROVAL_EXPIRED", 410);
+    if (f2.rec.state !== R4_STATES.REQUESTED) return err("CKXK_APPROVAL_STATE", 409, { state: f2.rec.state });
+    return { ok: true, approval: view(f2.rec) };
+  }
+  function approve({ id, accountId, credId } = {}) {
+    const p = prepareApprove({ id, accountId });
+    if (!p.ok) return p;
+    const rec = records.get(String(id));
+    rec.state = R4_STATES.APPROVED;
+    rec.approvedAt = now();
+    rec.approvedBy = String(credId || "");
+    return { ok: true, approval: view(rec) };
+  }
+  function prepareExecute({ id, accountId } = {}) {
+    const f2 = find({ id, accountId });
+    if (!f2.ok) return f2;
+    if (f2.rec.state === R4_STATES.EXPIRED) return err("CKXK_APPROVAL_EXPIRED", 410);
+    if (f2.rec.state === R4_STATES.CANCELLED) return err("CKXK_APPROVAL_STATE", 409, { state: f2.rec.state });
+    if (f2.rec.state === R4_STATES.EXECUTED) return err("CKXK_APPROVAL_STATE", 409, { state: f2.rec.state });
+    if (f2.rec.state !== R4_STATES.APPROVED) return err("CKXK_APPROVAL_STATE", 409, { state: f2.rec.state });
+    if (now() < f2.rec.readyAt) {
+      return err("CKXK_APPROVAL_COOLING", 409, { readyAt: f2.rec.readyAt, remainingMs: f2.rec.readyAt - now() });
+    }
+    return { ok: true, approval: view(f2.rec) };
+  }
+  function execute({ id, accountId, credId } = {}) {
+    const p = prepareExecute({ id, accountId });
+    if (!p.ok) return p;
+    const rec = records.get(String(id));
+    rec.state = R4_STATES.EXECUTED;
+    rec.executedAt = now();
+    rec.executedBy = String(credId || "");
+    return { ok: true, approval: view(rec) };
+  }
+  function cancel({ id, accountId, token } = {}) {
+    const f2 = find({ id, accountId });
+    if (!f2.ok) return f2;
+    if (f2.rec.state === R4_STATES.EXPIRED) return err("CKXK_APPROVAL_EXPIRED", 410);
+    if (f2.rec.state !== R4_STATES.REQUESTED && f2.rec.state !== R4_STATES.APPROVED) {
+      return err("CKXK_APPROVAL_STATE", 409, { state: f2.rec.state });
+    }
+    if (typeof token !== "string" || token !== f2.rec.cancelToken) {
+      return err("CKXK_INVALID_CHALLENGE", 400);
+    }
+    f2.rec.state = R4_STATES.CANCELLED;
+    f2.rec.cancelledAt = now();
+    return { ok: true, approval: view(f2.rec) };
+  }
+  const stats = () => ({ total: records.size });
+  return {
+    request,
+    get,
+    list,
+    prepareApprove,
+    approve,
+    prepareExecute,
+    execute,
+    cancel,
+    coolingMs,
+    ttlMs,
+    stats
+  };
+}
+
 // src/index.js
 var PROTO_VER = 4;
 var MAGIC = "CKXK1";
 var ENVELOPE_MAGIC = "CKXKE1";
 var KIND = Object.freeze({ enroll: 1, login: 2, revoke: 3 });
-var enc2 = new TextEncoder();
+var enc3 = new TextEncoder();
 function f(bytes) {
   if (bytes.length > 4294967295) throw new CkxkError("CKXK_FIELD_TOO_LONG");
   const out = new Uint8Array(4 + bytes.length);
@@ -664,12 +904,12 @@ function buildM({ kind, rpId, origin, credId, challenge, generation }) {
   assertBytes(credId, 16, "CKXK_BAD_CREDID");
   assertBytes(challenge, 32, "CKXK_BAD_CHALLENGE");
   return concat2([
-    enc2.encode(MAGIC),
+    enc3.encode(MAGIC),
     new Uint8Array([0]),
     new Uint8Array([PROTO_VER]),
     new Uint8Array([kind]),
-    f(enc2.encode(rpId)),
-    f(enc2.encode(origin)),
+    f(enc3.encode(rpId)),
+    f(enc3.encode(origin)),
     f(credId),
     f(challenge),
     fU64(generation)
@@ -719,11 +959,11 @@ function buildEnvelope({ kind, origin, challenge, sid }) {
   if (kind === KIND.enroll && sidBytes.length !== 32) throw new CkxkError("CKXK_BAD_SID");
   if (kind !== KIND.enroll && sidBytes.length !== 0) throw new CkxkError("CKXK_BAD_SID");
   return concat2([
-    enc2.encode(ENVELOPE_MAGIC),
+    enc3.encode(ENVELOPE_MAGIC),
     new Uint8Array([0]),
     new Uint8Array([PROTO_VER]),
     new Uint8Array([kind]),
-    f(enc2.encode(origin)),
+    f(enc3.encode(origin)),
     f(challenge),
     f(sidBytes)
   ]);
@@ -802,8 +1042,8 @@ async function verifyEnvelope(publicKeyRaw, fields, signature) {
   let e;
   try {
     e = buildEnvelope(fields);
-  } catch (err) {
-    return { ok: false, code: err.code ?? "CKXK_ENVELOPE_INVALID" };
+  } catch (err2) {
+    return { ok: false, code: err2.code ?? "CKXK_ENVELOPE_INVALID" };
   }
   const key = await importPublicKey(publicKeyRaw);
   const ok = await verifyM(key, e, signature);
@@ -888,9 +1128,15 @@ export {
   MAGIC,
   PROOF_VERSION,
   PROTO_VER,
+  R4_COOLING_MS_DEFAULT,
+  R4_HIGH_VALUE_ACTIONS,
+  R4_STATES,
+  R4_TTL_MS_DEFAULT,
   SESSION_ERROR,
   SESSION_TOKEN_SCHEMA,
   TOKEN_FIELDS,
+  TX_FIELDS,
+  TX_LIMITS,
   UV_BRIDGE_CAPS,
   UV_BRIDGE_CHANNEL,
   UV_BRIDGE_VERSION,
@@ -905,9 +1151,12 @@ export {
   buildM,
   canonicalPath,
   canonicalProofInput,
+  canonicalTx,
   ceremonyChallenge,
+  challengeFromTx,
   checkTokenShape,
   coseToRaw,
+  createApprovalLedger,
   unb64u2 as decodeBase64url,
   src_default as default,
   derToRaw,
@@ -919,6 +1168,7 @@ export {
   finishUvRegistration,
   importPrivateKeyPkcs8,
   importPublicKey,
+  isR4HighValueAction,
   minAalFor,
   newPresid,
   packUvProof,
@@ -934,6 +1184,7 @@ export {
   signLogin,
   signM,
   signRevoke,
+  txDigestOf,
   verifyAssertion,
   verifyEnrollment,
   verifyEnvelope,

@@ -1,6 +1,6 @@
 {
   "schema": "ckxk-security-facts/1",
-  "updated": "2026-12-16",
+  "updated": "2026-12-17",
   "protoVer": 4,
   "product": "1.11.0",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
@@ -507,9 +507,9 @@
         "the implementation"
       ],
       "command": "node the implementation",
-      "lastVerified": "2026-12-16",
+      "lastVerified": "2026-12-17",
       "claim": "Every CKXK_* error code that appears anywhere in the shipped code is mapped to a legal state-machine transition, and every code listed in the published table actually occurs in the code. A client can therefore reason about failure as a state transition instead of a string taxonomy.",
-      "mechanism": "docs/public/state-machine.json declares four machines (account, credential, token, vault) with 19 transitions; each transition lists the error codes it can return. The gate scans functions/, packages/, src/, tools/ and examples/ for CKXK_* literals and asserts the mapping in both directions (code without a transition fails; table entry absent from code fails), plus structural checks: initial/terminal states exist, transition ids are unique, HTTP statuses are 3-digit, and the human chapter is a byte-exact regeneration of the machine-readable table.",
+      "mechanism": "docs/public/state-machine.json declares five machines (account, credential, token, vault, approval) with 26 transitions; each transition lists the error codes it can return. The gate scans functions/, packages/, src/, tools/ and examples/ for CKXK_* literals and asserts the mapping in both directions (code without a transition fails; table entry absent from code fails), plus structural checks: initial/terminal states exist, transition ids are unique, HTTP statuses are 3-digit, and the human chapter is a byte-exact regeneration of the machine-readable table.",
       "limits": [
         "The scan is static: it catches codes that appear as literals, not codes constructed at runtime from a prefix plus a variable. Such construction is therefore forbidden by review, not by the gate.",
         "The mapping says which transition may return a code, not that it is reachable in every deployment (feature flags and KV/D1 bindings differ)."
@@ -572,6 +572,25 @@
         "Records written before v1.10.0 have no tier field and are shown as 'not recorded' rather than inferred."
       ],
       "status": "enforced"
+    },
+    {
+      "id": "approval-cooling-and-two-keyer-signatures",
+      "codeRefs": [
+        "the implementation",
+        "examples/ckxk-rp-min/approval.mjs",
+        "examples/ckxk-rp-min/approval.test.mjs",
+        "docs/public/state-machine.json"
+      ],
+      "command": "node examples/ckxk-rp-min/approval.test.mjs",
+      "lastVerified": "2026-12-17",
+      "claim": "For a third-party RP that adopts the R-4 v1 gate, a high-value operation (payout, delegation.issue, source.disconnect, device.remove) can only reach executed after two independent im-CryptoKey signatures over the same canonical transaction, separated by a server-enforced cooling period (default 15 minutes). There is no TOTP, passphrase or email fallback, and a one-time cancel token aborts before execution.",
+      "mechanism": "the implementation is the protocol-side state machine (requested / approved / executed / cancelled / expired): canonicalTx and txDigest bind the challenge to SHA-256(sid || txDigest); request requires a known R-4 high-value action and the caller must have an active im-CryptoKey. The RP sample wraps verifyAssertion in approval.mjs: request mints a one-time cancelToken returned only in the creation response; beginKeyer(approve) freezes the tx into a login payload and submitKeyer verifies the first signature; beginKeyer(execute) returns 409 CKXK_APPROVAL_COOLING with readyAt/remainingMs until now >= readyAt, then requires a second, fresh im-CryptoKey signature to enter executed. Cancel needs the creation token and is refused after execution. Errors are CKXK_KEYER_REQUIRED (403), CKXK_APPROVAL_UNKNOWN (404), CKXK_APPROVAL_STATE / CKXK_APPROVAL_COOLING (409), CKXK_APPROVAL_EXPIRED (410), CKXK_BAD_TX / CKXK_TX_MISMATCH / CKXK_INVALID_CHALLENGE (400), CKXK_ASSERTION_INVALID (401).",
+      "limits": [
+        "This is a capability published for third-party RPs (protocol docs, SDK exports, reference implementation and tests); CryptoKey.im itself does not call this gate and adds no website entry for it.",
+        "The reference ledger is in-memory and the RP must actually invoke the gate and perform the real action only after the executed state; the state machine cannot enforce side effects it does not own.",
+        "Time is taken from the RP clock; a compromised or skewed RP clock affects the cooling period. It is not a claim that the signing key itself is hardware-isolated or that a live XSS could not invoke an unlocked keyer."
+      ],
+      "status": "verified"
     }
   ],
   "notClaimed": [
@@ -591,7 +610,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.11.0",
+    "product": "1.12.0",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"

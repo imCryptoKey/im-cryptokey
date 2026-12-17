@@ -19,6 +19,7 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
   buildM, signEnvelope, verifyAssertion, verifyEnrollment, publicKeyFingerprint, importPrivateKeyPkcs8, importPublicKey,
+  canonicalTx, txDigestOf, challengeFromTx,
 } from './ckxk.esm.js';
 
 export const PROTO_VER = 4;
@@ -176,13 +177,26 @@ export async function createRp({ rpId, origin, label = 'ckxk-rp-min', log = () =
   /**
    * 出登录载荷。`credId` 可省略（默认「最近加的那把」，只影响默认行为，不是授权）。
    * 「从未登记」与「已撤销」**合并成同一个码**，所以这个入口不构成凭据枚举口。
+   *
+   * R-4 v1（第三方 RP 能力）：传 `tx` 时按 A-2 交易绑定把 `challenge` 换成
+   * `SHA-256(sid ‖ SHA-256(canonical(tx)))`，并把规范化 tx 冻结在挑战里；
+   * 不传 `tx` 时字节行为与 v4 完全一致（冻结向量不变）。
    */
-  async function loginPayload({ credId } = {}) {
+  async function loginPayload({ credId, tx } = {}) {
     const cred = credId ? creds.get(String(credId)) : latestCred();
     if (!cred || cred.status !== 'active') return { ok: false, code: 'CKXK_CRED_UNKNOWN' };
 
+    let txCanon = null;
+    let txDigest = null;
+    if (tx !== undefined && tx !== null) {
+      txCanon = canonicalTx(tx);
+      if (!txCanon) return { ok: false, code: 'CKXK_BAD_TX' };
+      txDigest = await txDigestOf(txCanon);
+    }
+
     const sid = randomBytes(32);
-    const challenge = randomBytes(32);
+    const challenge = txCanon ? await challengeFromTx(sid, txDigest) : randomBytes(32);
+    if (!challenge) return { ok: false, code: 'CKXK_BAD_TX' };
     const { signature: envSig } = await signEnvelope(rpPriv, {
       kind: 0x02, origin, challenge, sid: new Uint8Array(0), // 登录**不签 sid**
     });
@@ -196,6 +210,7 @@ export async function createRp({ rpId, origin, label = 'ckxk-rp-min', log = () =
       kind: 'login', userId: account.userId, credId: cred.credId, generation: cred.generation,
       acctGeneration: account.acctGeneration,
       sid, challenge, m, createdAt: Date.now(), used: false,
+      ...(txCanon ? { tx: txCanon, txDigest: b64u(txDigest) } : {}),
     });
 
     return {
@@ -203,15 +218,26 @@ export async function createRp({ rpId, origin, label = 'ckxk-rp-min', log = () =
       payload: {
         ckxk: 'login', v: PROTO_VER, rpId, origin, algs: ALGS.slice(),
         sid: b64u(sid), challenge: b64u(challenge), envSig: b64u(envSig),
+        ...(txCanon ? { tx: txCanon } : {}),
       },
     };
   }
 
-  /** @param {{sid:string, credId:string, sig:string, alg?:string}} resp */
-  async function submitLogin(resp) {
+  /**
+   * @param {{sid:string, credId:string, sig:string, alg?:string}} resp
+   * @param {{tx?:object}} [opts]  R-4：挑战冻结了 tx 就要求回传逐字段一致；没有就要求不带（防止偷塞交易语义）
+   */
+  async function submitLogin(resp, opts = {}) {
     const chal = claim(resp.sid, 'login', resp.credId);
     if (!chal) return { ok: false, code: 'CKXK_INVALID_CHALLENGE' };
     if (resp.alg && resp.alg !== 'ed25519') return { ok: false, code: 'CKXK_UNSUPPORTED_ALG' };
+
+    /* A-2 交易绑定：与站点 verify.js 同语义 —— 给了 tx 必须能规范化；冻结值逐字节相等。 */
+    const hasReqTx = opts.tx !== undefined && opts.tx !== null;
+    const reqTx = hasReqTx ? canonicalTx(opts.tx) : null;
+    if (hasReqTx && reqTx === null) return { ok: false, code: 'CKXK_TX_MISMATCH' };
+    const frozenTx = chal.tx ? canonicalTx(chal.tx) : null;
+    if (JSON.stringify(reqTx) !== JSON.stringify(frozenTx)) return { ok: false, code: 'CKXK_TX_MISMATCH' };
 
     if (chal.acctGeneration !== account.acctGeneration) return reject('stale_account_generation'); // 成员表变过
     // 授权只看成员表：这把 credId 还在不在（**不**看「是不是唯一那把」）
@@ -226,7 +252,11 @@ export async function createRp({ rpId, origin, label = 'ckxk-rp-min', log = () =
     });
     if (!r.ok) return reject(r.code || 'signature_invalid');
 
-    return { ok: true, userId: account.userId, generation: cred.generation, session: 'demo-session' };
+    return {
+      ok: true, userId: account.userId, credId: cred.credId, generation: cred.generation,
+      session: 'demo-session',
+      ...(frozenTx ? { txDigest: chal.txDigest } : {}),
+    };
   }
 
   /* ------------------------------------------------------------ revoke */

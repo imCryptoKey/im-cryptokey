@@ -372,6 +372,10 @@ JSON.stringify({ ckxk: 'revoke', v: 4, rpId: RP_ID, origin: ORIGIN, algs: ['ed25
 | 409 | `CKXK_STALE_GENERATION` | 载荷里带了明确的代次且落后（你的 UI 已经知道是哪把钥时的纯 UX 提示；无此需求就别发） |
 | 429 | `CKXK_RATE_LIMITED` | 超限 / 失败锁定 |
 | 403 | `account_locked` | （本站站内登录的返回）账号已被用户注销全部登录方式；**只回这一句，不要提示客服可恢复** |
+| 403 | `CKXK_KEYER_REQUIRED` | （R-4 审批）操作方没有 active im-CryptoKey，无法成为高价值操作的最后签名门；无其它通道可退 |
+| 409 | `CKXK_APPROVAL_STATE` / `CKXK_APPROVAL_COOLING` | （R-4 审批）当前状态不允许该步；或冷静期未满（响应带 `readyAt` / `remainingMs`） |
+| 410 | `CKXK_APPROVAL_EXPIRED` | （R-4 审批）审批单超过 24 小时有效期 |
+| 400 | `CKXK_BAD_TX` / `CKXK_TX_MISMATCH` | （R-4 审批）非四个高价值动作 / 非法交易字段；回传交易与建单冻结值不一致（状态不变） |
 
 **断言失败路径没有 403 `CKXK_CRED_REVOKED`、也没有 404 `CKXK_CRED_UNKNOWN`**。这两个值只能出现在你的**服务端日志**里：
 收 `login-resp` / `revoke-resp` 时，`credId` 查不到、`status='revoked'`、或**不是该账号的成员**（单活动钥模型下就是 `activeCredId`；多设备模型下是 `creds[]` 成员表），
@@ -486,10 +490,29 @@ challenge = SHA-256(sid ‖ txDigest);       // 32 字节 —— 线格式长度
 - 撤销任一设备：`acct.epoch + 1`；签发于旧 `epoch` 的在途挑战 → `409 CKXK_STALE_EPOCH`。
   这条对「撤销的是**另一台**设备、本机凭据仍 active」的情况才起决定作用。
 
-### 15.4 自己跑
+### 15.4 高价值操作冷静期（R-4 v1，可选，第三方 RP 能力）
+
+这是第三方 RP 自己采用的一道「最后密钥门」，CryptoKey.im 不调用它、也没有新官网入口。门槛是**已绑定并激活的 im-CryptoKey**，
+没有 TOTP、口令或邮箱回退（本站账号没有邮箱字段，v1 不做邮件）。只允许四个动作建单：`payout`、`delegation.issue`、`source.disconnect`、`device.remove`。
+
+流程（参考实现见 `examples/ckxk-rp-min/approval.mjs` 与 `examples/ckxk-rp-min/approval.test.mjs`，**71 项**）：
+
+1. `request`：冻结 `canonicalTx` 与 `txDigest`（挑战仍为 `SHA-256(sid ‖ txDigest)`）；创建响应返回仅一次可见的 `cancelToken`。
+2. `approve`：active im-CryptoKey 第一次独立签名（绑定这笔 tx）。
+3. 冷静期：默认 **15 分钟**，RP 可调但必须 > 0（**没有免冷静开关**）。
+4. `execute`：冷静期满后用新的 sid/challenge 做**第二次独立签名**（同一 `txDigest`），进入 `executed`；RP 只在 `executed` 后执行真实动作。
+5. `cancel`：用创建时的 `cancelToken` 在执行前取消；执行后取消必拒。
+
+TTL 24 小时；状态 `requested → approved → executed`，旁路 `cancelled` / `expired`。错误码：`CKXK_KEYER_REQUIRED` 403、
+`CKXK_APPROVAL_UNKNOWN` 404、`CKXK_APPROVAL_STATE` / `CKXK_APPROVAL_COOLING` 409（后者带 `readyAt` / `remainingMs`）、
+`CKXK_APPROVAL_EXPIRED` 410、`CKXK_BAD_TX` / `CKXK_TX_MISMATCH` / `CKXK_INVALID_CHALLENGE` 400、`CKXK_ASSERTION_INVALID` 401。
+其它动作建单一律 fail-closed；改金额/收款方 → `CKXK_TX_MISMATCH` 且状态不变。状态机登记在 `state-machine.json` 的 `approval` 机器。
+
+### 15.5 自己跑
 
 ```bash
 node the implementation     # 46 条：aal 矩阵 / 交易绑定 / epoch / authSeq
+node examples/ckxk-rp-min/approval.test.mjs # 71 项：冷静期 / 两次 im-CryptoKey 签名 / 交易绑定 / 取消与过期
 ```
 
 详见 `/ckx/key/assurance.md`。
