@@ -2,7 +2,7 @@
   "schema": "ckxk-security-facts/1",
   "updated": "2026-12-17",
   "protoVer": 4,
-  "product": "1.13.1",
+  "product": "1.13.2",
   "about": "Machine-readable twin of docs/SECURITY-FACTS.md. One object per claim: what we assert, what enforces it, where it lives, how to reproduce it without trusting us, and the boundary of the claim. Human version carries the same ids.",
   "$comment_code": "Entries starting with 'packages/' are published in this repository (rewritten to 'src/...' on release). Entries starting with 'private:' are handler/function names inside our non-published server worker (functions/api/keylogin/) or the app; they are listed so third-party reviews and our own map to the same object, and they are verified behaviourally via 'verify.cmd'.",
   "$comment_ledger": "Verifiable-ledger fields (added 2026-12-14, third-party probe P7): codeRefs = real files in this repository, optionally file:line (the line may move, the file is the contract); command = a check you can run from the repository root (node tools/… or node examples/…), non-zero exit means the claim is unproven; lastVerified = date that command was last executed. the implementation re-runs every command and renders docs/CLAIMS-LEDGER.md; a claim missing any of the three fields fails the build.",
@@ -632,7 +632,7 @@
     "Availability on the free tier is best-effort and quota-bounded; no SLA."
   ],
   "versions": {
-    "product": "1.13.1",
+    "product": "1.13.2",
     "protocol": 4,
     "protoDoc": "0.5",
     "keyerArtifact": "1.0.0"
